@@ -43,18 +43,26 @@ Extras: in-app notifications, optional email notifications (Gmail API), and an o
 
 ## Getting started
 
-> ⚠️ **Work in progress:** `server/package.json`, `server/config/` and `server/middleware/` are not in the repo yet, so the steps below won't work until they're added.
+> ⚠️ **Work in progress:** the backend works. The frontend pages are still being built.
 
-**You need:** Node.js 20+ and a MongoDB database (local, or free on MongoDB Atlas).
+**You need:** Node.js 20+ and MongoDB. Install MongoDB Community Server locally, or use a free MongoDB Atlas database.
 
+### 1. Start MongoDB
+- **Mac (Homebrew):** `brew services start mongodb-community`
+- **Windows:** the MongoDB installer runs it as a service automatically
+
+### 2. Set up and run the server
 ```bash
 cd server
 npm install
-# create server/.env with your MongoDB connection string and JWT secret
-npm start
+cp .env.example .env     # Windows: copy .env.example .env
 ```
+Open `server/.env` and set `JWT_SECRET` to a long random string. The default `MONGODB_URI` works for a local MongoDB.
 
-Then open the URL printed in the terminal. The backend also serves the frontend, so **there's only one thing to run**.
+```bash
+npm run dev
+```
+Open http://localhost:3000. The backend also serves the frontend, so **there's only one thing to run**.
 
 Check it works: `/api/health` should show `"status": "ok"` and `"database": "connected"`.
 
