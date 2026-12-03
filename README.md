@@ -43,8 +43,6 @@ Extras: in-app notifications, optional email notifications (Gmail API), and an o
 
 ## Getting started
 
-> ⚠️ **Work in progress:** the backend works. The frontend pages are still being built.
-
 **You need:** Node.js 20+ and MongoDB. Install MongoDB Community Server locally, or use a free MongoDB Atlas database.
 
 ### 1. Start MongoDB
@@ -70,7 +68,16 @@ Check it works: `/api/health` should show `"status": "ok"` and `"database": "con
 ```bash
 npm run create-admin -- --email admin@example.com --name "Platform Admin"
 ```
-It asks for a password. Admin accounts can only be created this way.
+It asks for a password. Admin accounts can only be created this way. Log in with it and you land on the Admin page (`/admin.html`).
+
+## Pages
+
+| Who | Pages |
+|---|---|
+| Everyone | Home, Explore (list + map), Initiative details, Organizations, Public profiles |
+| Volunteers | Dashboard, My history, Notifications, My profile (incl. professional verification) |
+| Hosts | Host dashboard, Create / edit initiative, Manage (participants, payments, attendance, announcements) |
+| Admins | Admin: overview, verifications, users, initiatives, organizations, payments, activity log |
 
 ---
 
