@@ -1,0 +1,4903 @@
+openapi: 3.0.3
+info:
+  title: GoodNeighbor API (V2)
+  version: 2.0.0
+  description: 'API for GoodNeighbor, a community volunteering platform for Cagayan de Oro.
+
+
+    - **Users** explore initiatives, register, pay fees for paid initiatives, and chat with their group.
+
+    - **Hosts** (any user) create initiatives, approve volunteers, check payments, and mark attendance. Medical-type initiatives
+    need a **verified professional** host.
+
+    - **Admins** verify professionals and organizations and manage accounts.
+
+
+    Stack: HTML/JS frontend + Node.js/Express backend + MongoDB. Auth uses JWT bearer tokens.
+
+
+    **Response format**
+
+    - Success: `{ "success": true, "data": ..., "meta": { page, limit, total, totalPages } }` (meta only on lists)
+
+    - Error: `{ "success": false, "error": { "message": "...", "details": { field: message } } }`
+
+    - IDs are MongoDB ObjectIds (24 hex characters). An invalid ID returns 400.
+
+
+    **History is never deleted:** cancelling an initiative or registration, declining, deactivating an organization and rejecting
+    payments all keep the record with a status and a `history` trail.'
+servers:
+- url: http://localhost:3000
+  description: Local development (check PORT in .env)
+tags:
+- name: Meta
+  description: Health check and reference data
+- name: Auth
+  description: Sign up and log in
+- name: Users
+  description: Profiles and personal dashboard
+- name: Verifications
+  description: Applying to be a verified professional (licensed or student)
+- name: Initiatives
+  description: 'Volunteer activities: explore, create, publish, cancel, participants'
+- name: Registrations
+  description: Joining initiatives, approval and attendance
+- name: Payments
+  description: Payment proof for paid initiatives, checked by the host
+- name: Organizations
+  description: Organizations and their members
+- name: Notifications
+  description: In-app notifications
+- name: Chat
+  description: Group chat per initiative (polling, no websockets)
+- name: Files
+  description: Public image uploads
+- name: AI
+  description: Optional Gemini planning assistant
+- name: Admin
+  description: Platform administration (admins only)
+paths:
+  /api/health:
+    get:
+      tags:
+      - Meta
+      operationId: getHealth
+      summary: Check the server is running
+      description: 'Works even when the database is down, and reports which optional services are on.
+
+
+        **Who can use this:** Anyone'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        example: ok
+                      database:
+                        type: string
+                        enum:
+                        - connected
+                        - unavailable
+                        example: connected
+                      ai:
+                        type: string
+                        enum:
+                        - enabled
+                        - disabled
+                        example: enabled
+                      email:
+                        type: string
+                        enum:
+                        - enabled
+                        - disabled
+                        example: enabled
+  /api/meta:
+    get:
+      tags:
+      - Meta
+      operationId: getMeta
+      summary: Reference data for forms
+      description: 'Categories, which categories need verified professionals, payment methods, organization types, the default
+        map center, upload size limits and which optional features are on. **Use this instead of hard-coding lists in the
+        frontend.** Works without the database.
+
+
+        **Who can use this:** Anyone'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      categories:
+                        type: object
+                      hostingRules:
+                        type: object
+                      paymentProviders:
+                        type: object
+                      organizationTypes:
+                        type: object
+                      defaultCenter:
+                        type: object
+                      uploads:
+                        type: object
+                        properties:
+                          maxImageMB:
+                            type: number
+                            example: 5
+                          maxDocMB:
+                            type: number
+                            example: 10
+                      features:
+                        type: object
+                        properties:
+                          ai:
+                            type: boolean
+                            example: true
+                          receiptAnalysis:
+                            type: boolean
+                            example: false
+                          email:
+                            type: boolean
+                            example: false
+  /api/auth/register:
+    post:
+      tags:
+      - Auth
+      operationId: register
+      summary: Create an account
+      description: 'Every new account has role `user`. Passwords need 8–128 characters with at least one letter and one number.
+        Emails are saved in lowercase.
+
+
+        **Who can use this:** Anyone (not logged in)'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              fullName: Juan Dela Cruz
+              email: juan@my.xu.edu.ph
+              password: secret123
+              confirmPassword: secret123
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/auth/login:
+    post:
+      tags:
+      - Auth
+      operationId: login
+      summary: Log in
+      description: 'Wrong email and wrong password give the same 401 message, so nobody can check which emails exist. Suspended
+        accounts get 403.
+
+
+        **Who can use this:** Anyone (not logged in)'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: juan@my.xu.edu.ph
+              password: secret123
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/auth/me:
+    get:
+      tags:
+      - Auth
+      operationId: getMe
+      summary: Get the logged-in user
+      description: '**Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/users/me:
+    get:
+      tags:
+      - Users
+      operationId: getMyProfile
+      summary: Get my full profile
+      description: 'Includes the active organizations I belong to and my role in each.
+
+
+        **Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+                      organizations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            _id: &id001
+                              type: string
+                              pattern: ^[0-9a-fA-F]{24}$
+                              example: 665f1c2ab4d3e9a1f0c12345
+                            name:
+                              type: string
+                              example: CDO Coastal Cleanup Network
+                            logo:
+                              type: string
+                              pattern: ^[0-9a-fA-F]{24}$
+                              example: 665f1c2ab4d3e9a1f0c12345
+                              nullable: true
+                            type:
+                              type: string
+                              example: ngo
+                            verificationStatus:
+                              type: string
+                              enum:
+                              - unverified
+                              - verified
+                              example: unverified
+                            role:
+                              type: string
+                              enum:
+                              - owner
+                              - admin
+                              - member
+                              example: owner
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags:
+      - Users
+      operationId: updateMyProfile
+      summary: Update my profile
+      description: 'Send only the fields you want to change. `avatar` must be an image this user uploaded with `POST /api/files/images`.
+
+
+        **Who can use this:** Any logged-in user'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileUpdate'
+            example:
+              fullName: Juan D. Cruz
+              city: Cagayan de Oro
+              skills:
+              - first aid
+              - driving
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/users/me/password:
+    post:
+      tags:
+      - Users
+      operationId: changePassword
+      summary: Change my password
+      description: 'Logs out every other device (old tokens stop working) and returns a fresh token for this one.
+
+
+        **Who can use this:** Any logged-in user'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                currentPassword:
+                  type: string
+                  example: secret123
+                newPassword:
+                  type: string
+                  example: newSecret456
+                confirmPassword:
+                  type: string
+                  example: newSecret456
+              required:
+              - currentPassword
+              - newPassword
+              - confirmPassword
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+                        example: eyJhbGciOiJIUzI1NiIs...
+                      message:
+                        type: string
+                        example: Password updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/users/me/dashboard:
+    get:
+      tags:
+      - Users
+      operationId: getMyDashboard
+      summary: My dashboard overview
+      description: 'Stats, my next 5 initiatives, registrations that still need a payment, latest notifications and 6 newly
+        published initiatives.
+
+
+        **Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      stats:
+                        type: object
+                        properties:
+                          upcoming:
+                            type: integer
+                            example: 2
+                          pending:
+                            type: integer
+                            example: 1
+                          totalRegistrations:
+                            type: integer
+                            example: 9
+                          attended:
+                            type: integer
+                            example: 6
+                          hosted:
+                            type: integer
+                            example: 1
+                      upcoming:
+                        type: array
+                        items:
+                          type: object
+                      paymentAttention:
+                        type: array
+                        items:
+                          type: object
+                      notifications:
+                        type: object
+                        properties:
+                          unread:
+                            type: integer
+                            example: 3
+                          latest:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/Notification'
+                      recentInitiatives:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/InitiativeCard'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/users/{id}:
+    get:
+      tags:
+      - Users
+      operationId: getPublicProfile
+      summary: Get someone's public profile
+      description: 'Suspended users and admins return 404. Shows public fields only, up to 12 hosted initiatives, and how
+        many they attended.
+
+
+        **Who can use this:** Anyone'
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/PublicUser'
+                      hosted:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/InitiativeCard'
+                      stats:
+                        type: object
+                        properties:
+                          attended:
+                            type: integer
+                            example: 6
+                          hosted:
+                            type: integer
+                            example: 2
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/verifications:
+    post:
+      tags:
+      - Verifications
+      operationId: submitVerification
+      summary: Apply to be a verified professional
+      description: 'Needed to host categories like medical missions. **Licensed:** PRC license number (and an expiry date
+        that has not passed). **Student:** school. Upload 1–3 photos of a PRC ID / certificate or school ID. Only one **pending**
+        request at a time (409). PRC numbers and documents are only visible to admins.
+
+
+        **Who can use this:** Any logged-in user (not admins)'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                professionalType:
+                  type: string
+                  enum:
+                  - licensed
+                  - student
+                  example: licensed
+                profession:
+                  type: string
+                  example: Registered Nurse
+                prcLicenseNumber:
+                  type: string
+                  example: '0123456'
+                licenseExpiry:
+                  type: string
+                  format: date
+                school:
+                  type: string
+                  example: Xavier University
+                yearLevel:
+                  type: string
+                  example: 3rd year
+                notes:
+                  type: string
+                documents:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+              required:
+              - professionalType
+              - profession
+              - documents
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      _id: *id001
+                      status:
+                        type: string
+                        enum:
+                        - pending
+                        example: pending
+                      professionalType:
+                        type: string
+                        enum:
+                        - licensed
+                        - student
+                        example: licensed
+                      profession:
+                        type: string
+                        example: Registered Nurse
+                      createdAt: &id002
+                        type: string
+                        format: date-time
+                        example: '2026-12-12T07:00:00+08:00'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/verifications/me:
+    get:
+      tags:
+      - Verifications
+      operationId: getMyVerifications
+      summary: My verification status and history
+      description: 'Last 10 requests, newest first, without the PRC number or documents.
+
+
+        **Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      current:
+                        type: object
+                      requests:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/VerificationSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/initiatives:
+    get:
+      tags:
+      - Initiatives
+      operationId: listInitiatives
+      summary: Browse initiatives (Explore)
+      description: 'Only **published**, not-deleted initiatives. Past ones are hidden unless `includePast=true`. With `lat`
+        + `lng`, results are limited to `radiusKm` (default 25 km). With `map=true` the default limit is 100 (max 200).
+
+
+        **Who can use this:** Anyone (logged-in users also see `myRegistrationStatus`)'
+      security: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 12). 400 if invalid.
+        schema:
+          type: integer
+          example: 12
+          minimum: 1
+          maximum: 50
+          default: 12
+      - name: q
+        in: query
+        required: false
+        description: Text search (max 100 characters)
+        schema:
+          type: string
+          example: cleanup
+      - name: category
+        in: query
+        required: false
+        description: Category key from `GET /api/meta`
+        schema:
+          type: string
+          example: medical_mission
+      - name: from
+        in: query
+        required: false
+        description: Starts on or after this date
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        description: Starts on or before this date
+        schema:
+          type: string
+          format: date
+      - name: location
+        in: query
+        required: false
+        description: Matches city, province, address or place name
+        schema:
+          type: string
+          example: Cagayan de Oro
+      - name: price
+        in: query
+        required: false
+        description: Free or paid only
+        schema:
+          type: string
+          enum:
+          - free
+          - paid
+          example: free
+      - name: availability
+        in: query
+        required: false
+        description: '`open` = not started, has free slots, deadline not passed'
+        schema:
+          type: string
+          enum:
+          - open
+          - all
+          example: open
+      - name: includePast
+        in: query
+        required: false
+        description: Include initiatives that already ended
+        schema:
+          type: boolean
+      - name: lat
+        in: query
+        required: false
+        description: Latitude, -90 to 90 (use with lng)
+        schema:
+          type: number
+          example: 8.4542
+          minimum: -90
+          maximum: 90
+      - name: lng
+        in: query
+        required: false
+        description: Longitude, -180 to 180 (use with lat)
+        schema:
+          type: number
+          example: 124.6319
+          minimum: -180
+          maximum: 180
+      - name: radiusKm
+        in: query
+        required: false
+        description: Search radius, 1 to 500 km (default 25)
+        schema:
+          type: number
+          example: 25
+          minimum: 1
+          maximum: 500
+      - name: host
+        in: query
+        required: false
+        description: Only this host's initiatives
+        schema: *id001
+      - name: organization
+        in: query
+        required: false
+        description: Only this organization's initiatives
+        schema: *id001
+      - name: sort
+        in: query
+        required: false
+        description: Default `soonest`
+        schema:
+          type: string
+          enum:
+          - soonest
+          - newest
+          example: soonest
+      - name: map
+        in: query
+        required: false
+        description: 'Map mode: bigger page size'
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InitiativeCard'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags:
+      - Initiatives
+      operationId: createInitiative
+      summary: Create an initiative (saved as draft)
+      description: 'Saved as a **draft** unless `publish: true`, which also runs the publish checks (see `POST /{id}/publish`).
+        Schedule rules even for drafts: start must be in the future, end after start, registration deadline on or before start.
+        To post under an organization you must be its owner or admin. Send an `Idempotency-Key` header so a double-click can''t
+        create two copies (the second call returns the first one).
+
+
+        **Who can use this:** Any logged-in user (becomes the host)'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        description: Any unique string per form submit (max 64 characters)
+        schema:
+          type: string
+          example: b7d0c7e2-create-1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitiativeInput'
+            example:
+              title: Barangay Health Day
+              category: medical_mission
+              description: Free check-ups and blood pressure screening for residents of Carmen.
+              startAt: '2026-12-12T07:00:00+08:00'
+              endAt: '2026-12-12T12:00:00+08:00'
+              registrationDeadline: '2026-12-10T23:59:00+08:00'
+              location:
+                name: Carmen Barangay Hall
+                address: Carmen, Cagayan de Oro
+                city: Cagayan de Oro
+                province: Misamis Oriental
+              lat: 8.4772
+              lng: 124.6372
+              capacity: 30
+              requiresApproval: true
+              payment:
+                isPaid: false
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Initiative'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/initiatives/mine:
+    get:
+      tags:
+      - Initiatives
+      operationId: listMyInitiatives
+      summary: Initiatives I host
+      description: 'Each item also has `counts`: registrations per status plus `pendingPayments`.
+
+
+        **Who can use this:** Any logged-in user'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: tab
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - draft
+          - upcoming
+          - ongoing
+          - completed
+          - cancelled
+          example: all
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InitiativeCard'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/initiatives/mine/stats:
+    get:
+      tags:
+      - Initiatives
+      operationId: getMyHostStats
+      summary: Host dashboard stats
+      description: 'Totals by status, registrations, pending payments, attendance rate, and which categories I''m allowed
+        to host (`canHost`).
+
+
+        **Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      initiatives:
+                        type: object
+                      registrations:
+                        type: object
+                      pendingPayments:
+                        type: integer
+                        example: 2
+                      attendance:
+                        type: object
+                        properties:
+                          attended:
+                            type: integer
+                            example: 30
+                          absent:
+                            type: integer
+                            example: 4
+                          rate:
+                            type: integer
+                            example: 88
+                            nullable: true
+                      canHost:
+                        type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/initiatives/{id}:
+    get:
+      tags:
+      - Initiatives
+      operationId: getInitiative
+      summary: Get one initiative
+      description: 'Drafts and deleted initiatives return 404 for everyone else. Announcements are only included for the host,
+        admins and registered volunteers. `viewer` tells the page who is looking: `isHost`, `isAdmin`, `myRegistration` (with
+        its latest payment) and `canHostCategory`. Hosts of drafts also get `publishProblems`.
+
+
+        **Who can use this:** Anyone (drafts: host and admins only)'
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Initiative'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Initiatives
+      operationId: updateInitiative
+      summary: Edit an initiative
+      description: 'Send only the fields you want to change. Rules:
+
+        - Cancelled or completed initiatives can''t be edited.
+
+        - Once it has **started**: schedule, location, capacity, category and payment settings are locked.
+
+        - Once volunteers have registered: category, free/paid and the fee are locked.
+
+        - Capacity can''t go below the slots already taken.
+
+        - Published initiatives must still pass the publish checks after the edit.
+
+        - If the schedule or location changes, every active volunteer gets a notification.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitiativeInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Initiative'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      tags:
+      - Initiatives
+      operationId: deleteInitiative
+      summary: Delete a draft
+      description: 'Soft delete (`deletedAt`). **Only drafts** can be deleted. Published initiatives must be cancelled instead,
+        so their history is never lost (400).
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                        example: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/initiatives/{id}/publish:
+    post:
+      tags:
+      - Initiatives
+      operationId: publishInitiative
+      summary: Publish a draft
+      description: 'Only drafts. Needs: title (3+ chars), description (30+ chars), category, start in the future, end after
+        start, deadline on or before start, location name and address, capacity of 1+. Paid initiatives need a fee above 0
+        and at least one way to pay. Some categories (e.g. medical missions) need a **verified professional** host (403 otherwise).
+        Errors list every missing field in `error.details`.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Initiative'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/initiatives/{id}/cancel:
+    post:
+      tags:
+      - Initiatives
+      operationId: cancelInitiative
+      summary: Cancel a published initiative
+      description: 'Not for drafts (delete those instead) or completed initiatives. **History is kept:** active registrations
+        (pending/approved) become `cancelled` with a note, attendance and payment records stay untouched. Every affected volunteer
+        is notified. Volunteers with a confirmed payment are told to coordinate a refund with the host.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: Typhoon signal no. 2
+                  maxLength: 1000
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Initiative'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/initiatives/{id}/participants:
+    get:
+      tags:
+      - Initiatives
+      operationId: listParticipants
+      summary: List volunteers of my initiative
+      description: 'Includes each volunteer''s contact info, skills, attendance and latest payment. `roster` = approved +
+        attended + absent.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 200 (default 50). 400 if invalid.
+        schema:
+          type: integer
+          example: 50
+          minimum: 1
+          maximum: 200
+          default: 50
+      - name: status
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - pending
+          - approved
+          - declined
+          - cancelled
+          - attended
+          - absent
+          - roster
+          example: all
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      initiative:
+                        type: object
+                      counts:
+                        type: object
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Participant'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/initiatives/{id}/announcements:
+    post:
+      tags:
+      - Initiatives
+      operationId: postAnnouncement
+      summary: Send an announcement to volunteers
+      description: 'Only for published initiatives. `audience: approved` = approved/attended/absent only. `all` (default)
+        also includes pending applicants. Each recipient gets a notification.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  example: Bring water
+                  minLength: 3
+                  maxLength: 150
+                message:
+                  type: string
+                  example: It will be hot tomorrow, please bring water.
+                  minLength: 5
+                  maxLength: 3000
+                audience:
+                  type: string
+                  enum:
+                  - all
+                  - approved
+                  example: all
+              required:
+              - title
+              - message
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      announcement:
+                        type: object
+                      recipients:
+                        type: integer
+                        example: 24
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/registrations:
+    post:
+      tags:
+      - Registrations
+      operationId: registerForInitiative
+      summary: Join an initiative
+      description: 'Rules:
+
+        - The initiative must be **open**: not cancelled, not started, not full, and the registration deadline has not passed
+        (400 with the reason).
+
+        - Only one **active** registration per initiative (409). Registering again after cancelling or being declined is allowed
+        and creates a new record; the old one stays as history.
+
+        - Slots are reserved atomically, so two people can''t take the last slot (409).
+
+        - Status starts as `pending` if the host approves registrations by hand, otherwise `approved`.
+
+        - Paid initiatives start with `paymentStatus: unpaid`.
+
+
+        **Who can use this:** Any logged-in user (not the host, not admins)'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                initiativeId: *id001
+                note:
+                  type: string
+                  example: I can bring extra gloves.
+                  maxLength: 500
+              required:
+              - initiativeId
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/registrations/me:
+    get:
+      tags:
+      - Registrations
+      operationId: listMyRegistrations
+      summary: My registrations
+      description: '`upcoming` = published and not ended yet. `past` = ended **or** cancelled. Cancelled initiatives still
+        show up, so volunteers always see what happened.
+
+
+        **Who can use this:** Any logged-in user'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: scope
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - upcoming
+          - past
+          example: all
+      - name: status
+        in: query
+        required: false
+        description: Filter by registration status
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - cancelled
+          - attended
+          - absent
+          example: pending
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MyRegistration'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/registrations/{id}:
+    get:
+      tags:
+      - Registrations
+      operationId: getRegistration
+      summary: Get one registration
+      description: 'Includes the full status history and all payment submissions.
+
+
+        **Who can use this:** The volunteer, the host, or an admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Registration ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/registrations/{id}/cancel:
+    post:
+      tags:
+      - Registrations
+      operationId: cancelRegistration
+      summary: Cancel my registration
+      description: 'Only before the initiative starts, and only from `pending` or `approved` (not after attendance is recorded).
+        Frees the slot and keeps the record as `cancelled`. The host is notified.
+
+
+        **Who can use this:** The volunteer who owns it'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Registration ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: Schedule conflict
+                  maxLength: 500
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/registrations/{id}/approve:
+    post:
+      tags:
+      - Registrations
+      operationId: approveRegistration
+      summary: Approve a pending volunteer
+      description: 'Only `pending` registrations, and not for cancelled or completed initiatives.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Registration ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/registrations/{id}/decline:
+    post:
+      tags:
+      - Registrations
+      operationId: declineRegistration
+      summary: Decline a volunteer
+      description: 'Frees the slot. The volunteer is notified with the reason.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Registration ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: We already have enough drivers
+                  maxLength: 500
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/registrations/{id}/attendance:
+    post:
+      tags:
+      - Registrations
+      operationId: markAttendance
+      summary: Mark attended or absent
+      description: 'Only once the initiative has **started**, and only for published (not cancelled) initiatives. Works on
+        `approved` registrations, and can correct `attended` ↔ `absent`. Cancelled, declined and pending registrations can''t
+        be marked.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Registration ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - attended
+                  - absent
+                  example: attended
+              required:
+              - status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/payments:
+    post:
+      tags:
+      - Payments
+      operationId: submitPayment
+      summary: Submit payment proof
+      description: 'For paid initiatives only. The registration must be `pending` or `approved`. One pending payment per registration
+        at a time (409). **Each reference number can only be used once** (409), to stop reused receipts. The host confirms
+        or rejects it by hand. If AI receipt analysis is on, it runs in the background and only adds warnings for the host;
+        it never approves anything.
+
+
+        **Who can use this:** The volunteer who owns the registration'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                registrationId: *id001
+                provider:
+                  type: string
+                  example: gcash
+                  description: Key from `GET /api/meta` → paymentProviders
+                referenceNumber:
+                  type: string
+                  example: 1012 345 678901
+                amount:
+                  type: number
+                  example: 150
+                  minimum: 1
+                  maximum: 1000000
+                paidAt: *id002
+                receipt:
+                  type: string
+                  format: binary
+              required:
+              - registrationId
+              - provider
+              - referenceNumber
+              - amount
+              - receipt
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/payments/mine:
+    get:
+      tags:
+      - Payments
+      operationId: listMyPayments
+      summary: My payments
+      description: '**Who can use this:** Any logged-in user'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/payments/initiative/{id}:
+    get:
+      tags:
+      - Payments
+      operationId: listInitiativePayments
+      summary: Payments for my initiative
+      description: '**Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 100 (default 50). 400 if invalid.
+        schema:
+          type: integer
+          example: 50
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: status
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - pending
+          - confirmed
+          - rejected
+          example: all
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      fee:
+                        type: number
+                        example: 150
+                      aiEnabled:
+                        type: boolean
+                        example: false
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Payment'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/payments/{id}/confirm:
+    post:
+      tags:
+      - Payments
+      operationId: confirmPayment
+      summary: Confirm a payment
+      description: 'Only `pending` payments (a second review returns 400/409). Locks the reference number.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Payment ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/payments/{id}/reject:
+    post:
+      tags:
+      - Payments
+      operationId: rejectPayment
+      summary: Reject a payment
+      description: 'Only `pending` payments. A reason is required. The volunteer can submit a new proof afterwards.
+
+
+        **Who can use this:** Host or admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Payment ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: Amount does not match the fee
+                  minLength: 3
+                  maxLength: 500
+              required:
+              - reason
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/payments/{id}/receipt:
+    get:
+      tags:
+      - Payments
+      operationId: getReceipt
+      summary: View the receipt image
+      description: '**Who can use this:** The volunteer, the host, or an admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Payment ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: The file itself (image or PDF)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/organizations:
+    get:
+      tags:
+      - Organizations
+      operationId: listOrganizations
+      summary: Browse organizations
+      description: 'Active organizations only, verified ones first.
+
+
+        **Who can use this:** Anyone'
+      security: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 12). 400 if invalid.
+        schema:
+          type: integer
+          example: 12
+          minimum: 1
+          maximum: 50
+          default: 12
+      - name: q
+        in: query
+        required: false
+        description: Search by name
+        schema:
+          type: string
+          example: cleanup
+      - name: type
+        in: query
+        required: false
+        description: Organization type key from `GET /api/meta`
+        schema:
+          type: string
+          example: ngo
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags:
+      - Organizations
+      operationId: createOrganization
+      summary: Create an organization
+      description: 'Names must be unique (409). New organizations start as `unverified` until an admin verifies them.
+
+
+        **Who can use this:** Any logged-in user (becomes the owner)'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationInput'
+            example:
+              name: CDO Coastal Cleanup Network
+              type: ngo
+              description: Monthly coastal cleanups around CDO.
+              contact:
+                email: hello@cdocleanup.org
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/organizations/{id}:
+    get:
+      tags:
+      - Organizations
+      operationId: getOrganization
+      summary: Get one organization
+      description: 'Includes members (emails only for owners/admins of the org), my role (`myRole`) and up to 12 published
+        initiatives.
+
+
+        **Who can use this:** Anyone (deactivated: members and admins only)'
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags:
+      - Organizations
+      operationId: updateOrganization
+      summary: Edit an organization
+      description: '**Who can use this:** Organization owner/admin, or platform admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/organizations/{id}/members:
+    post:
+      tags:
+      - Organizations
+      operationId: addMember
+      summary: Add a member by email
+      description: 'The person must already have an active account (404). Already a member: 409.
+
+
+        **Who can use this:** Organization owner/admin (only owners can add admins)'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  example: maria@email.com
+                role:
+                  type: string
+                  enum:
+                  - member
+                  - admin
+                  example: member
+              required:
+              - email
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/organizations/{id}/members/{userId}:
+    patch:
+      tags:
+      - Organizations
+      operationId: changeMemberRole
+      summary: Change a member's role
+      description: 'Setting `owner` transfers ownership (the old owner becomes an admin). The owner can''t be demoted without
+        transferring first.
+
+
+        **Who can use this:** Organization owner'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: userId
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum:
+                  - member
+                  - admin
+                  - owner
+                  example: member
+              required:
+              - role
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      tags:
+      - Organizations
+      operationId: removeMember
+      summary: Remove a member, or leave
+      description: 'The owner can''t be removed (transfer ownership first). Only the owner can remove admins.
+
+
+        **Who can use this:** Organization owner/admin, or the member themself'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: userId
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/notifications:
+    get:
+      tags:
+      - Notifications
+      operationId: listNotifications
+      summary: My notifications
+      description: '`meta` also includes the total `unread` count.
+
+
+        **Who can use this:** Any logged-in user'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: unread
+        in: query
+        required: false
+        description: Only unread ones
+        schema:
+          type: boolean
+          example: true
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/notifications/unread-count:
+    get:
+      tags:
+      - Notifications
+      operationId: getUnreadCount
+      summary: Number of unread notifications
+      description: '**Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      unread:
+                        type: integer
+                        example: 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/notifications/read-all:
+    post:
+      tags:
+      - Notifications
+      operationId: markAllRead
+      summary: Mark all as read
+      description: '**Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      updated:
+                        type: integer
+                        example: 3
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/notifications/{id}/read:
+    post:
+      tags:
+      - Notifications
+      operationId: markRead
+      summary: Mark one as read
+      description: '**Who can use this:** Any logged-in user (own notifications only)'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Notification ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Notification'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/chat/unread:
+    get:
+      tags:
+      - Chat
+      operationId: getChatUnread
+      summary: Unread chat messages
+      description: 'Counts for every initiative chat I belong to.
+
+
+        **Who can use this:** Any logged-in user'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                        example: 4
+                      chats:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            initiative: *id001
+                            unread:
+                              type: integer
+                              example: 4
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/chat/{id}:
+    get:
+      tags:
+      - Chat
+      operationId: getChatMessages
+      summary: Read an initiative's group chat
+      description: 'Pages of 50 messages, oldest first. Poll with `after` every few seconds for new messages, scroll up with
+        `before`. Drafts: 403. Cancelled initiatives: read-only.
+
+
+        **Who can use this:** The host, approved/attended/absent volunteers, and admins'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: after
+        in: query
+        required: false
+        description: Return messages newer than this message ID
+        schema: *id001
+      - name: before
+        in: query
+        required: false
+        description: Return older messages before this message ID
+        schema: *id001
+      - name: since
+        in: query
+        required: false
+        description: 'With `after`: also list messages deleted since this time'
+        schema: *id002
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      messages:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ChatMessage'
+                      hasMore:
+                        type: boolean
+                        example: false
+                      removed:
+                        type: array
+                        items: *id001
+                      serverTime: *id002
+                      chat:
+                        type: object
+                        properties:
+                          canPost:
+                            type: boolean
+                            example: true
+                          canModerate:
+                            type: boolean
+                            example: false
+                          readOnly:
+                            type: boolean
+                            example: false
+                          memberCount:
+                            type: integer
+                            example: 25
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - Chat
+      operationId: postChatMessage
+      summary: Send a chat message
+      description: 'Max 15 messages per minute (429). Not allowed when the initiative is cancelled.
+
+
+        **Who can use this:** The host, approved/attended/absent volunteers, and admins'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+                  example: See you at 7!
+                  minLength: 1
+                  maxLength: 1000
+              required:
+              - text
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/ChatMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/chat/{id}/messages/{messageId}:
+    delete:
+      tags:
+      - Chat
+      operationId: deleteChatMessage
+      summary: Delete a chat message
+      description: 'The text is removed but the message stays as "deleted" so the conversation still makes sense.
+
+
+        **Who can use this:** The author, the host, or an admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Initiative ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: messageId
+        in: path
+        required: true
+        description: Message ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      _id: *id001
+                      deleted:
+                        type: boolean
+                        example: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/files/images:
+    post:
+      tags:
+      - Files
+      operationId: uploadImage
+      summary: Upload a public image
+      description: 'For cover photos, avatars, logos and payment QR codes. JPG, PNG or WEBP. Use the returned `fileId` in
+        other requests. Max size is in `GET /api/meta`.
+
+
+        **Who can use this:** Any logged-in user'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+                purpose:
+                  type: string
+                  enum:
+                  - cover
+                  - avatar
+                  - logo
+                  - qr
+                  example: cover
+              required:
+              - image
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      fileId: *id001
+                      url:
+                        type: string
+                        example: /api/files/public/665f1c2ab4d3e9a1f0c12345
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/files/public/{id}:
+    get:
+      tags:
+      - Files
+      operationId: getPublicImage
+      summary: Show a public image
+      description: '**Who can use this:** Anyone'
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: File ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: The file itself (image or PDF)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/ai/status:
+    get:
+      tags:
+      - AI
+      operationId: getAiStatus
+      summary: Is the AI assistant on?
+      description: '**Who can use this:** Anyone'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        example: true
+                      receiptAnalysis:
+                        type: boolean
+                        example: false
+  /api/ai/plan:
+    post:
+      tags:
+      - AI
+      operationId: planInitiative
+      summary: Get AI suggestions for an initiative
+      description: 'Uses Google Gemini. Returns **editable suggestions only**; nothing is saved or published. Hourly limit
+        per user (429). Returns 503 if AI is off or fails; the form still works without it.
+
+
+        **Who can use this:** Any logged-in user'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                category:
+                  type: string
+                  example: medical_mission
+                goal:
+                  type: string
+                  example: Free blood pressure checks for seniors in Carmen
+                  minLength: 10
+                  maxLength: 1000
+                title:
+                  type: string
+                audience:
+                  type: string
+                location:
+                  type: string
+                expectedVolunteers:
+                  type: integer
+                  example: 15
+                  minimum: 1
+                  maximum: 10000
+                duration:
+                  type: string
+                  example: half day
+                notes:
+                  type: string
+              required:
+              - category
+              - goal
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      suggestions:
+                        type: object
+                      notice:
+                        type: string
+                        example: AI-generated suggestions. Review and edit before using them.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/admin/stats:
+    get:
+      tags:
+      - Admin
+      operationId: getAdminStats
+      summary: Platform overview numbers
+      description: '**Who can use this:** Admin'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      users:
+                        type: object
+                      initiatives:
+                        type: object
+                      pendingVerifications:
+                        type: integer
+                        example: 3
+                      registrations:
+                        type: object
+                      payments:
+                        type: object
+                      organizations:
+                        type: integer
+                        example: 12
+                      emailFailuresLast30Days:
+                        type: integer
+                        example: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/users:
+    get:
+      tags:
+      - Admin
+      operationId: adminListUsers
+      summary: List all users
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: q
+        in: query
+        required: false
+        description: Search name or email
+        schema:
+          type: string
+          example: juan
+      - name: status
+        in: query
+        required: false
+        description: Account status
+        schema:
+          type: string
+          enum:
+          - active
+          - suspended
+          example: active
+      - name: role
+        in: query
+        required: false
+        description: Role
+        schema:
+          type: string
+          enum:
+          - user
+          - admin
+          example: user
+      - name: verification
+        in: query
+        required: false
+        description: Verification status
+        schema:
+          type: string
+          enum:
+          - not_submitted
+          - pending
+          - verified
+          - rejected
+          example: not_submitted
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/users/{id}:
+    get:
+      tags:
+      - Admin
+      operationId: adminGetUser
+      summary: One user, with activity
+      description: 'Registration counts by status, initiatives hosted, last 20 actions and last 5 verification requests.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+                      registrations:
+                        type: object
+                      hosted:
+                        type: integer
+                        example: 2
+                      activity:
+                        type: array
+                        items:
+                          type: object
+                      verifications:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/VerificationSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/admin/users/{id}/status:
+    patch:
+      tags:
+      - Admin
+      operationId: adminSetUserStatus
+      summary: Suspend or reactivate a user
+      description: 'Suspending needs a reason and logs the user out everywhere. Admins can''t suspend themselves or other
+        admins.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - suspended
+                  - active
+                  example: suspended
+                reason:
+                  type: string
+                  example: Fake account
+                  maxLength: 500
+              required:
+              - status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/admin/verifications:
+    get:
+      tags:
+      - Admin
+      operationId: adminListVerifications
+      summary: Verification queue
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: status
+        in: query
+        required: false
+        description: Default `pending` (oldest first)
+        schema:
+          type: string
+          enum:
+          - pending
+          - verified
+          - rejected
+          - all
+          example: pending
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VerificationSummary'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/verifications/{id}:
+    get:
+      tags:
+      - Admin
+      operationId: adminGetVerification
+      summary: One verification request (full)
+      description: 'Includes the PRC license number and document list. Every view is logged.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Verification ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/admin/verifications/{id}/documents/{fileId}:
+    get:
+      tags:
+      - Admin
+      operationId: adminGetVerificationDocument
+      summary: View an uploaded document
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Verification ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      - name: fileId
+        in: path
+        required: true
+        description: File ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: The file itself (image or PDF)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/admin/verifications/{id}/approve:
+    post:
+      tags:
+      - Admin
+      operationId: adminApproveVerification
+      summary: Approve a verification
+      description: '**Only pending requests** can be reviewed. Reviewing twice returns 409, so a request can never be approved
+        twice. The user gets a verified badge.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Verification ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/admin/verifications/{id}/reject:
+    post:
+      tags:
+      - Admin
+      operationId: adminRejectVerification
+      summary: Reject a verification
+      description: 'Only pending requests (409 otherwise). A reason is required. The user can submit a new request.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Verification ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: The PRC ID photo is unreadable
+                  minLength: 5
+                  maxLength: 1000
+              required:
+              - reason
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/admin/users/{id}/revoke-verification:
+    post:
+      tags:
+      - Admin
+      operationId: adminRevokeVerification
+      summary: Remove someone's verified status
+      description: 'E.g. when a license expired. A reason is required.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: User ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  example: License expired
+                  minLength: 5
+                  maxLength: 500
+              required:
+              - reason
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/admin/initiatives:
+    get:
+      tags:
+      - Admin
+      operationId: adminListInitiatives
+      summary: All initiatives
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: q
+        in: query
+        required: false
+        description: Search by title
+        schema:
+          type: string
+          example: cleanup
+      - name: status
+        in: query
+        required: false
+        description: Default `published`
+        schema:
+          type: string
+          enum:
+          - published
+          - draft
+          - cancelled
+          - all
+          example: published
+      - name: category
+        in: query
+        required: false
+        description: Category key
+        schema:
+          type: string
+          example: medical_mission
+      - name: includeDeleted
+        in: query
+        required: false
+        description: Include deleted drafts
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InitiativeCard'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/organizations:
+    get:
+      tags:
+      - Admin
+      operationId: adminListOrganizations
+      summary: All organizations
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: q
+        in: query
+        required: false
+        description: Search by name
+        schema:
+          type: string
+          example: cleanup
+      - name: status
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - active
+          - deactivated
+          example: all
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/organizations/{id}:
+    patch:
+      tags:
+      - Admin
+      operationId: adminUpdateOrganization
+      summary: Verify or deactivate an organization
+      description: 'Deactivating needs a reason. Its initiatives keep their organization link (history kept). Owners and admins
+        of the org are notified.
+
+
+        **Who can use this:** Admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Organization ID (MongoDB ObjectId, 400 if invalid)
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - active
+                  - deactivated
+                  example: active
+                verificationStatus:
+                  type: string
+                  enum:
+                  - verified
+                  - unverified
+                  example: verified
+                reason:
+                  type: string
+                  maxLength: 500
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Organization'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/admin/activity:
+    get:
+      tags:
+      - Admin
+      operationId: adminListActivity
+      summary: Activity log
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 100 (default 30). 400 if invalid.
+        schema:
+          type: integer
+          example: 30
+          minimum: 1
+          maximum: 100
+          default: 30
+      - name: action
+        in: query
+        required: false
+        description: Action prefix, e.g. `payment.`
+        schema:
+          type: string
+          example: payment.
+      - name: actor
+        in: query
+        required: false
+        description: Only this user's actions
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/payments:
+    get:
+      tags:
+      - Admin
+      operationId: adminListPayments
+      summary: All payments
+      description: '**Who can use this:** Admin'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, 1 to 10000 (default 1). 400 if invalid.
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          maximum: 10000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        description: Items per page, 1 to 50 (default 20). 400 if invalid.
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 50
+          default: 20
+      - name: status
+        in: query
+        required: false
+        description: Default `all`
+        schema:
+          type: string
+          enum:
+          - all
+          - pending
+          - confirmed
+          - rejected
+          example: all
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payment'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Title is required
+            details:
+              type: object
+              additionalProperties:
+                type: string
+              example:
+                title: Title is required
+              description: Field → message, for highlighting form fields
+    PageMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 12
+        total:
+          type: integer
+          example: 42
+        totalPages:
+          type: integer
+          example: 4
+    RegisterRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+          example: Juan Dela Cruz
+          minLength: 2
+          maxLength: 100
+        email:
+          type: string
+          example: juan@my.xu.edu.ph
+          format: email
+        password:
+          type: string
+          example: secret123
+          minLength: 8
+          maxLength: 128
+          description: At least one letter and one number
+        confirmPassword:
+          type: string
+          example: secret123
+      required:
+      - fullName
+      - email
+      - password
+      - confirmPassword
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          example: juan@my.xu.edu.ph
+          format: email
+        password:
+          type: string
+          example: secret123
+      required:
+      - email
+      - password
+    AuthResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIs...
+          description: 'Send as `Authorization: Bearer <token>`'
+        user:
+          $ref: '#/components/schemas/User'
+        home:
+          type: string
+          enum:
+          - /dashboard.html
+          - /admin.html
+          example: /dashboard.html
+    User:
+      type: object
+      properties:
+        _id: *id001
+        fullName:
+          type: string
+          example: Juan Dela Cruz
+        email:
+          type: string
+          example: juan@my.xu.edu.ph
+          format: email
+        role:
+          type: string
+          enum:
+          - user
+          - admin
+          example: user
+        accountStatus:
+          type: string
+          enum:
+          - active
+          - suspended
+          example: active
+        phone:
+          type: string
+          example: 09171234567
+        bio:
+          type: string
+        city:
+          type: string
+          example: Cagayan de Oro
+        interests:
+          type: array
+          items:
+            type: string
+        skills:
+          type: array
+          items:
+            type: string
+        experience:
+          type: string
+        avatar:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        verification:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+              - not_submitted
+              - pending
+              - verified
+              - rejected
+              example: not_submitted
+            type:
+              type: string
+              enum:
+              - licensed
+              - student
+              example: licensed
+              nullable: true
+            profession:
+              type: string
+        emailNotifications:
+          type: boolean
+          example: true
+        createdAt: *id002
+    PublicUser:
+      type: object
+      properties:
+        _id: *id001
+        fullName:
+          type: string
+          example: Juan Dela Cruz
+        avatar:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        city:
+          type: string
+        bio:
+          type: string
+        verification:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+              - verified
+              - not_verified
+              example: verified
+            type:
+              type: string
+              nullable: true
+            profession:
+              type: string
+              nullable: true
+      description: Public fields only (no email or phone)
+    ProfileUpdate:
+      type: object
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 100
+        phone:
+          type: string
+          maxLength: 30
+          pattern: ^[0-9+()\-\s]*$
+        bio:
+          type: string
+          maxLength: 1000
+        city:
+          type: string
+          maxLength: 100
+        experience:
+          type: string
+          maxLength: 2000
+        interests:
+          type: array
+          items:
+            type: string
+            maxLength: 60
+        skills:
+          type: array
+          items:
+            type: string
+            maxLength: 60
+        emailNotifications:
+          type: boolean
+        avatar:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+    UserRef:
+      type: object
+      properties:
+        _id: *id001
+        fullName:
+          type: string
+          example: Juan Dela Cruz
+        avatar:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        verified:
+          type: boolean
+          example: false
+        professionalType:
+          type: string
+          enum:
+          - licensed
+          - student
+          example: licensed
+          nullable: true
+        profession:
+          type: string
+          example: Registered Nurse
+          nullable: true
+    OrgRef:
+      type: object
+      properties:
+        _id: *id001
+        name:
+          type: string
+          example: CDO Coastal Cleanup Network
+        logo:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        verificationStatus:
+          type: string
+          enum:
+          - unverified
+          - verified
+          example: unverified
+        type:
+          type: string
+          example: ngo
+    InitiativeInput:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Barangay Health Day
+          minLength: 3
+          maxLength: 150
+        description:
+          type: string
+          maxLength: 8000
+          description: At least 30 characters to publish
+        category:
+          type: string
+          example: medical_mission
+          description: Key from `GET /api/meta` → categories
+        coverImage:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+          description: fileId from `POST /api/files/images`
+        organization:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+          description: Post under an organization you own or admin
+        startAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          description: Must be in the future
+        endAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          description: Must be after startAt
+        registrationDeadline:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+          description: On or before startAt
+        location: &id003
+          type: object
+          properties:
+            name:
+              type: string
+              example: Carmen Barangay Hall
+              maxLength: 150
+            address:
+              type: string
+              example: Carmen, Cagayan de Oro
+              maxLength: 300
+            city:
+              type: string
+              example: Cagayan de Oro
+              maxLength: 100
+            province:
+              type: string
+              example: Misamis Oriental
+              maxLength: 100
+        lat:
+          type: number
+          example: 8.4772
+          minimum: -90
+          maximum: 90
+          description: Send together with lng, or leave both empty
+        lng:
+          type: number
+          example: 124.6372
+          minimum: -180
+          maximum: 180
+        capacity:
+          type: integer
+          example: 30
+          minimum: 1
+          maximum: 10000
+        requiresApproval:
+          type: boolean
+          example: true
+        requirements:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+        requiredSkills:
+          type: array
+          items:
+            type: string
+            maxLength: 80
+        eligibility:
+          type: string
+          maxLength: 500
+        registrationInstructions:
+          type: string
+          maxLength: 2000
+        checklist:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+        reminders:
+          type: array
+          items:
+            type: string
+            maxLength: 300
+        payment:
+          type: object
+          properties:
+            isPaid:
+              type: boolean
+              example: false
+            fee:
+              type: number
+              example: 150
+              minimum: 0
+              maximum: 1000000
+            instructions:
+              type: string
+              maxLength: 2000
+            gcashName:
+              type: string
+              maxLength: 100
+            gcashNumber:
+              type: string
+              example: 09171234567
+              pattern: ^[0-9+\-\s]{7,20}$
+            qrImage:
+              type: string
+              pattern: ^[0-9a-fA-F]{24}$
+              example: 665f1c2ab4d3e9a1f0c12345
+              nullable: true
+            bankInstructions:
+              type: string
+              maxLength: 1000
+        contact:
+          type: object
+          properties:
+            name:
+              type: string
+              maxLength: 100
+            phone:
+              type: string
+              maxLength: 30
+            email:
+              type: string
+              format: email
+        publish:
+          type: boolean
+          example: false
+      description: Send only the fields you are setting. Errors for nested fields use keys like `location.name` or `payment.fee`.
+    InitiativeCard:
+      type: object
+      properties:
+        _id: *id001
+        title:
+          type: string
+          example: Barangay Health Day
+        category:
+          type: string
+          example: medical_mission
+        coverImage:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        startAt: *id002
+        endAt: *id002
+        registrationDeadline:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        location: *id003
+        coordinates:
+          type: object
+          properties:
+            lat:
+              type: number
+              example: 8.4772
+            lng:
+              type: number
+              example: 124.6372
+          nullable: true
+        capacity:
+          type: integer
+          example: 30
+        slotsTaken:
+          type: integer
+          example: 12
+        slotsAvailable:
+          type: integer
+          example: 18
+        payment:
+          type: object
+          properties:
+            isPaid:
+              type: boolean
+              example: false
+            fee:
+              type: number
+              example: 0
+        requiresApproval:
+          type: boolean
+          example: true
+        status:
+          type: string
+          enum:
+          - draft
+          - published
+          - cancelled
+          example: published
+        displayStatus:
+          type: string
+          enum:
+          - draft
+          - open
+          - full
+          - closed
+          - ongoing
+          - completed
+          - cancelled
+          example: open
+          description: Time-aware status to show users. Computed from status, dates, slots and deadline.
+        host:
+          $ref: '#/components/schemas/UserRef'
+        organization:
+          allOf:
+          - $ref: '#/components/schemas/OrgRef'
+          nullable: true
+        publishedAt: *id002
+        createdAt: *id002
+        myRegistrationStatus:
+          type: string
+          enum: &id004
+          - pending
+          - approved
+          - declined
+          - cancelled
+          - attended
+          - absent
+          example: pending
+          nullable: true
+          description: Only in `GET /api/initiatives` for logged-in users
+    Initiative:
+      allOf:
+      - $ref: '#/components/schemas/InitiativeCard'
+      - type: object
+        properties:
+          description:
+            type: string
+          requirements:
+            type: array
+            items:
+              type: string
+          requiredSkills:
+            type: array
+            items:
+              type: string
+          eligibility:
+            type: string
+          registrationInstructions:
+            type: string
+          checklist:
+            type: array
+            items:
+              type: string
+          reminders:
+            type: array
+            items:
+              type: string
+          contact:
+            type: object
+          cancelledAt:
+            type: string
+            format: date-time
+            example: '2026-12-12T07:00:00+08:00'
+            nullable: true
+          cancellationReason:
+            type: string
+          announcements:
+            type: array
+            items:
+              type: object
+              properties:
+                title:
+                  type: string
+                message:
+                  type: string
+                author: *id001
+                createdAt: *id002
+          announcementCount:
+            type: integer
+            example: 2
+            description: Shown instead of `announcements` to people who are not host/admin/participant
+          viewer:
+            type: object
+            properties:
+              isHost:
+                type: boolean
+                example: false
+              isAdmin:
+                type: boolean
+                example: false
+              myRegistration:
+                type: object
+                nullable: true
+              canHostCategory:
+                type: boolean
+                example: true
+                nullable: true
+            description: Only in `GET /api/initiatives/{id}`
+          publishProblems:
+            type: object
+            additionalProperties:
+              type: string
+            description: 'Host/admin only: what is still missing before publishing'
+    Registration:
+      type: object
+      properties:
+        _id: *id001
+        user: *id001
+        initiative: *id001
+        status:
+          type: string
+          enum: *id004
+          example: pending
+        paymentStatus:
+          type: string
+          enum: &id005
+          - not_required
+          - unpaid
+          - pending
+          - confirmed
+          - rejected
+          example: not_required
+        note:
+          type: string
+        decidedAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        declineReason:
+          type: string
+        cancelledAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        cancellationReason:
+          type: string
+        attendance:
+          type: object
+          properties:
+            markedAt: *id002
+            markedBy: *id001
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              from:
+                type: string
+                nullable: true
+              to:
+                type: string
+                example: approved
+              by: *id001
+              at: *id002
+              note:
+                type: string
+        createdAt: *id002
+    MyRegistration:
+      type: object
+      properties:
+        _id: *id001
+        status:
+          type: string
+          enum: *id004
+          example: pending
+        paymentStatus:
+          type: string
+          enum: *id005
+          example: not_required
+        createdAt: *id002
+        decidedAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        declineReason:
+          type: string
+        cancelledAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        cancellationReason:
+          type: string
+        attendanceMarkedAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        initiative:
+          $ref: '#/components/schemas/InitiativeCard'
+    Participant:
+      type: object
+      properties:
+        _id: *id001
+        status:
+          type: string
+          enum: *id004
+          example: pending
+        paymentStatus:
+          type: string
+          enum: *id005
+          example: not_required
+        note:
+          type: string
+        createdAt: *id002
+        attendance:
+          type: object
+          properties:
+            markedAt: *id002
+            markedBy:
+              type: string
+              example: Maria Santos
+          nullable: true
+        user:
+          allOf:
+          - $ref: '#/components/schemas/UserRef'
+          - type: object
+            properties:
+              email:
+                type: string
+                format: email
+              phone:
+                type: string
+              skills:
+                type: array
+                items:
+                  type: string
+              city:
+                type: string
+        latestPayment:
+          allOf:
+          - $ref: '#/components/schemas/Payment'
+          nullable: true
+        paymentSubmissions:
+          type: integer
+          example: 1
+    Payment:
+      type: object
+      properties:
+        _id: *id001
+        user: *id001
+        initiative:
+          type: object
+          properties:
+            _id: *id001
+            title:
+              type: string
+        registration: *id001
+        amount:
+          type: number
+          example: 150
+        provider:
+          type: string
+          example: gcash
+        referenceNumber:
+          type: string
+          example: 1012 345 678901
+        paidAt: *id002
+        status:
+          type: string
+          enum:
+          - pending
+          - confirmed
+          - rejected
+          example: pending
+        rejectionReason:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        aiAnalysis:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+              - not_run
+              - pending
+              - done
+              - failed
+              example: not_run
+            flags:
+              type: array
+              items:
+                type: string
+                example: Amount on receipt differs from the fee
+          description: Advisory only, host/admin views
+        createdAt: *id002
+    OrganizationInput:
+      type: object
+      properties:
+        name:
+          type: string
+          example: CDO Coastal Cleanup Network
+          minLength: 2
+          maxLength: 120
+        type:
+          type: string
+          example: ngo
+          description: Key from `GET /api/meta` → organizationTypes
+        description:
+          type: string
+          maxLength: 3000
+        location:
+          type: string
+          maxLength: 200
+        logo:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        contact:
+          type: object
+          properties:
+            email:
+              type: string
+              format: email
+            phone:
+              type: string
+              maxLength: 30
+            website:
+              type: string
+              example: https://cdocleanup.org
+              pattern: ^https?://
+      required:
+      - name
+      - type
+      description: '`name` and `type` are required when creating; on edit send only what changes'
+    Organization:
+      type: object
+      properties:
+        _id: *id001
+        name:
+          type: string
+          example: CDO Coastal Cleanup Network
+        type:
+          type: string
+          example: ngo
+        description:
+          type: string
+        location:
+          type: string
+        logo:
+          type: string
+          pattern: ^[0-9a-fA-F]{24}$
+          example: 665f1c2ab4d3e9a1f0c12345
+          nullable: true
+        contact:
+          type: object
+        verificationStatus:
+          type: string
+          enum:
+          - unverified
+          - verified
+          example: unverified
+        status:
+          type: string
+          enum:
+          - active
+          - deactivated
+          example: active
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+                enum:
+                - owner
+                - admin
+                - member
+                example: owner
+              joinedAt: *id002
+              user:
+                $ref: '#/components/schemas/UserRef'
+        memberCount:
+          type: integer
+          example: 5
+        myRole:
+          type: string
+          enum:
+          - owner
+          - admin
+          - member
+          example: owner
+          nullable: true
+        initiatives:
+          type: array
+          items:
+            $ref: '#/components/schemas/InitiativeCard'
+          description: Only in `GET /api/organizations/{id}`
+        createdAt: *id002
+    Notification:
+      type: object
+      properties:
+        _id: *id001
+        type:
+          type: string
+          example: registration_approved
+        title:
+          type: string
+          example: 'Approved: Barangay Health Day'
+        message:
+          type: string
+        link:
+          type: string
+          example: /initiative.html?id=665f1c2ab4d3e9a1f0c12345
+        read:
+          type: boolean
+          example: false
+        readAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        createdAt: *id002
+    VerificationSummary:
+      type: object
+      properties:
+        _id: *id001
+        professionalType:
+          type: string
+          enum:
+          - licensed
+          - student
+          example: licensed
+        profession:
+          type: string
+          example: Registered Nurse
+        school:
+          type: string
+        yearLevel:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - verified
+          - rejected
+          example: pending
+        rejectionReason:
+          type: string
+        reviewedAt:
+          type: string
+          format: date-time
+          example: '2026-12-12T07:00:00+08:00'
+          nullable: true
+        createdAt: *id002
+    ChatMessage:
+      type: object
+      properties:
+        _id: *id001
+        text:
+          type: string
+          example: See you at 7!
+        deleted:
+          type: boolean
+          example: false
+        createdAt: *id002
+        author:
+          allOf:
+          - $ref: '#/components/schemas/UserRef'
+          - type: object
+            properties:
+              role:
+                type: string
+                enum:
+                - host
+                - moderator
+                example: host
+                nullable: true
+        mine:
+          type: boolean
+          example: true
+  responses:
+    BadRequest:
+      description: Invalid input, or the action is not allowed in the current state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: Title is required
+    Unauthorized:
+      description: Not logged in, invalid/expired token, or wrong email/password
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: Please log in to continue
+    Forbidden:
+      description: Logged in, but not allowed to do this
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: Only the host of this initiative can manage it
+    NotFound:
+      description: Not found (or hidden from you)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: Initiative not found
+    Conflict:
+      description: Duplicate, or someone else changed it first
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: You are already registered for this initiative
+    TooManyRequests:
+      description: Rate limit reached. Wait a bit and try again.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: You are sending messages too quickly. Please wait a moment.
+    Unavailable:
+      description: An optional service (AI) or the database is not available
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            success: false
+            error:
+              message: The AI assistant is not available right now.
+security:
+- bearerAuth: []
