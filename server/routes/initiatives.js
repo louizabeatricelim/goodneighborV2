@@ -350,6 +350,7 @@ router.post('/:id/publish', requireAuth, writeLimiter, asyncHandler(async (req, 
   if (doc.status !== 'draft') throw ApiError.badRequest('Only drafts can be published');
   const hostUser = isHostOf(req.user, doc) ? req.user : await User.findById(doc.host);
   assertCanHostCategory(hostUser, doc.category);
+  if (doc.organization) await assertCanUseOrganization(hostUser, doc.organization); // org must still be active
   assertPublishable(doc);
   doc.status = 'published';
   doc.publishedAt = new Date();
