@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Explore initiatives — GoodNeighbor Health</title>
+  <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <header id="site-header" class="site-header"></header>
+  <main class="page">
+    <div class="container">
+      <div class="page-header">
+        <div><h1>Explore initiatives</h1><p>Medical missions, blood drives and health campaigns you can join.</p></div>
+        <div class="row" role="group" aria-label="View">
+          <button type="button" class="chip active" id="view-list" aria-pressed="true">List</button>
+          <button type="button" class="chip" id="view-map" aria-pressed="false">Map</button>
+        </div>
+      </div>
+
+      <form class="card filters mb-2" id="filters" role="search" style="grid-template-columns:2fr 1.2fr 1fr 1fr">
+        <div class="field"><label for="q">Search</label><input class="input" id="q" name="q" type="search" maxlength="100" placeholder="Blood drive, dental, seminar…"></div>
+        <div class="field"><label for="location">City or province</label><input class="input" id="location" name="location" maxlength="100" placeholder="e.g. Cagayan de Oro"></div>
+        <div class="field"><label for="category">Category</label><select class="select" id="category" name="category"><option value="">All categories</option></select></div>
+        <div class="field"><label for="price">Price</label><select class="select" id="price" name="price"><option value="">Free or paid</option><option value="free">Free only</option><option value="paid">Paid only</option></select></div>
+        <div class="field"><label for="from">From</label><input class="input" type="date" id="from" name="from"></div>
+        <div class="field"><label for="to">To</label><input class="input" type="date" id="to" name="to"></div>
+        <div class="field"><label for="sort">Sort by</label><select class="select" id="sort" name="sort"><option value="soonest">Happening soonest</option><option value="newest">Newly posted</option></select></div>
+        <div class="field"><label class="check" style="margin-top:28px"><input type="checkbox" id="availability" name="availability" value="open"> Only with open slots</label></div>
+      </form>
+
+      <div class="row-between mb-3">
+        <span class="muted text-sm" id="count" aria-live="polite"></span>
+        <div class="row">
+          <button type="button" class="btn btn-ghost btn-sm" id="near-btn"></button>
+          <button type="button" class="btn btn-ghost btn-sm" id="reset-btn">Clear filters</button>
+        </div>
+      </div>
+
+      <div id="notice"></div>
+      <div id="list"></div>
+      <div id="map" class="map map-lg" hidden></div>
+      <div id="pager"></div>
+    </div>
+  </main>
+  <footer id="site-footer"></footer>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script type="module" src="/js/pages/explore.js"></script>
+</body>
+</html>

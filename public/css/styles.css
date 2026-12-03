@@ -299,6 +299,7 @@ dialog.modal::backdrop { background: rgba(42, 40, 51, 0.45); }
 .slots { color: var(--teal); }
 .slots.low { color: var(--coral); }
 .detail-cover { aspect-ratio: 21 / 8; border-radius: var(--radius); margin-bottom: 24px; }
+.detail-cover:not(:has(img)) { aspect-ratio: auto; height: 140px; } /* no photo: short color band */
 .detail-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 20px 0; }
 .meta-box { background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 14px; }
 .meta-box small { display: block; color: var(--gray); font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
