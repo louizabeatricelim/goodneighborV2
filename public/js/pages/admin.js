@@ -290,16 +290,20 @@ async function loadOrganizations() {
   $$('[data-verify]').forEach((b) => b.addEventListener('click', () => withLoading(b, () => patch(b.dataset.id, { verificationStatus: b.dataset.verify }, b.dataset.verify === 'verified' ? 'Organization verified' : 'Verification removed'))));
   $$('[data-reactivate]').forEach((b) => b.addEventListener('click', () => withLoading(b, () => patch(b.dataset.reactivate, { status: 'active' }, 'Organization reactivated'))));
   $$('[data-deactivate]').forEach((b) => b.addEventListener('click', async () => {
+    let cancelledCount = 0;
     const ok = await openModal({
       title: `Deactivate ${b.dataset.name}?`,
-      intro: 'It disappears from the organization list and its members can no longer host under it. Its initiative history is kept.',
-      fields: reason('Reason (shown to its owners)', 3),
+      intro: 'It disappears from the organization list and its members can no longer host under it. <strong>Its upcoming initiatives are cancelled</strong> and their volunteers are notified. Past initiatives and all history are kept.',
+      fields: reason('Reason (shown to its owners and volunteers)', 3),
       submitLabel: 'Deactivate',
       danger: true,
-      onSubmit: (v) => api(`/admin/organizations/${b.dataset.deactivate}`, { method: 'PATCH', body: { status: 'deactivated', reason: v.reason } }),
+      onSubmit: async (v) => {
+        const { data } = await api(`/admin/organizations/${b.dataset.deactivate}`, { method: 'PATCH', body: { status: 'deactivated', reason: v.reason } });
+        cancelledCount = data.cancelledInitiatives;
+      },
     });
     if (ok) {
-      toast('Organization deactivated');
+      toast(`Organization deactivated${cancelledCount ? ` · ${cancelledCount} upcoming initiative${cancelledCount > 1 ? 's' : ''} cancelled` : ''}`);
       loadOrganizations();
     }
   }));

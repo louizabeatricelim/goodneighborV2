@@ -3669,8 +3669,10 @@ paths:
       - Admin
       operationId: adminUpdateOrganization
       summary: Verify or deactivate an organization
-      description: 'Deactivating needs a reason. Its initiatives keep their organization link (history kept). Owners and admins
-        of the org are notified.
+      description: 'Deactivating needs a reason. **Its upcoming (not yet started) published initiatives are cancelled**: their
+        active registrations become `cancelled` with a history entry, payment records are kept, and the host and volunteers
+        are notified. Initiatives that already started or ended are left as they are, so history is never lost. Owners and
+        admins of the org are notified. The response includes `cancelledInitiatives` (how many were cancelled).
 
 
         **Who can use this:** Admin'
@@ -3714,7 +3716,13 @@ paths:
                     type: boolean
                     example: true
                   data:
-                    $ref: '#/components/schemas/Organization'
+                    allOf:
+                    - $ref: '#/components/schemas/Organization'
+                    - type: object
+                      properties:
+                        cancelledInitiatives:
+                          type: integer
+                          example: 2
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

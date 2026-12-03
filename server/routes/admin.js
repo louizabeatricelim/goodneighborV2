@@ -251,6 +251,7 @@ router.patch('/organizations/:id', writeLimiter, asyncHandler(async (req, res) =
   val.done();
   const org = await Organization.findById(id);
   if (!org) throw ApiError.notFound('Organization not found');
+  const wasActive = org.status === 'active';
   if (status) {
     org.status = status;
     org.deactivatedReason = status === 'deactivated' ? reason : undefined;
@@ -268,8 +269,44 @@ router.patch('/organizations/:id', writeLimiter, asyncHandler(async (req, res) =
       link: `/organization.html?id=${org._id}`,
     });
   }
-  ok(res, org);
+  // Deactivating cancels the organization's upcoming initiatives (history is kept)
+  const cancelledInitiatives = wasActive && status === 'deactivated' ? await cancelUpcomingForOrg(org, req.user, reason) : 0;
+  ok(res, { ...org.toJSON(), cancelledInitiatives });
 }));
+
+/**
+ * Cancel every published initiative of this organization that hasn't started yet.
+ * Same rules as a host cancelling: active registrations become "cancelled" with a history
+ * entry, payment records stay untouched, and the host + volunteers are notified.
+ * Initiatives that already started or ended are left alone.
+ */
+async function cancelUpcomingForOrg(org, admin, reason) {
+  const now = new Date();
+  const initiatives = await Initiative.find({ organization: org._id, status: 'published', deletedAt: null, startAt: { $gt: now } });
+  for (const doc of initiatives) {
+    doc.status = 'cancelled';
+    doc.cancelledAt = now;
+    doc.cancelledBy = admin._id;
+    doc.cancellationReason = `${org.name} was deactivated by the platform administrators. Reason: ${reason}`;
+    await doc.save();
+
+    const regs = await Registration.find({ initiative: doc._id, status: { $in: ['pending', 'approved'] } });
+    for (const r of regs) {
+      r.history.push({ from: r.status, to: 'cancelled', by: admin._id, note: 'Organization deactivated' });
+      r.status = 'cancelled';
+      r.cancelledAt = now;
+      r.cancelledBy = admin._id;
+      r.cancellationReason = 'Organization deactivated by an administrator';
+      await r.save();
+    }
+    await logActivity(admin, 'initiative.cancelled_by_admin', 'Initiative', doc._id, { reason: 'organization_deactivated', affected: regs.length });
+
+    const common = { type: 'initiative_cancelled', title: `Cancelled: ${doc.title}`, resource: { kind: 'initiative', id: doc._id }, link: `/initiative.html?id=${doc._id}` };
+    notify(regs.map((r) => r.user), { ...common, message: `"${doc.title}" was cancelled because ${org.name} was deactivated. If you already paid, please coordinate a refund with the host.` });
+    notify(doc.host, { ...common, title: `Your initiative was cancelled: ${doc.title}`, message: `It was cancelled because ${org.name} was deactivated.\nReason: ${reason}` });
+  }
+  return initiatives.length;
+}
 
 /* ─── Platform monitoring ─── */
 router.get('/activity', asyncHandler(async (req, res) => {
