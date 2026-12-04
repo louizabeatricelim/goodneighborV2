@@ -1,50 +1,56 @@
-// Home page (index.html)
-import { api } from '/js/api.js';
-import { initPage, getMeta, icon, esc, loading, emptyState, $ } from '/js/ui.js';
-import { cardsGrid } from '/js/cards.js';
+import { api, getMeta, session } from '../api.js';
+import { initPage } from '../layout.js';
+import { $, icon, esc, initiativeCardHtml, emptyHtml, withState } from '../ui.js';
 
-const user = await initPage();
+await initPage();
+const meta = await getMeta();
 
-// Icons in the static hero
-$('#sc-ic-search').innerHTML = icon('search');
-$('#sc-ic-pin').innerHTML = icon('pin');
-$('#hv-check').innerHTML = icon('check', 16);
-$('#hv-meta-1').innerHTML = `${icon('calendar', 13)} Sat · 8:00 AM · Divisoria`;
-$('#hv-meta-2').innerHTML = `${icon('calendar', 13)} Sun · 7:00 AM · Carmen`;
+// Icons inside the static markup
+$('#sc-ic-search').outerHTML = icon('search');
+$('#sc-ic-pin').outerHTML = icon('pin');
+$('#hv-meta-1').innerHTML = `${icon('calendar')} Sat, 9:00 AM · Cagayan de Oro`;
+$('#hv-meta-2').innerHTML = `${icon('pin')} Carmen, Cagayan de Oro`;
+$('#hv-check').innerHTML = icon('check');
 
-// Logged in: point the big buttons to the right places
-if (user) {
+if (session.user) {
   const cta = $('#cta-primary');
-  cta.textContent = 'Go to my dashboard';
-  cta.href = '/dashboard.html';
+  cta.textContent = session.isAdmin ? 'Admin dashboard' : 'Go to your dashboard';
+  cta.href = session.isAdmin ? '/admin.html' : '/dashboard.html';
 }
 
-// "Popular:" quick searches
-['Blood drive', 'Medical mission', 'Dental', 'Health seminar'].forEach((term) => {
-  const a = document.createElement('a');
-  a.href = `/explore.html?q=${encodeURIComponent(term)}`;
-  a.textContent = term;
-  $('#suggest').appendChild(a);
+// Category suggestions under the search box
+const popular = ['blood_donation', 'medical_mission', 'health_screening', 'vaccination'];
+$('#suggest').insertAdjacentHTML('beforeend', popular
+  .filter((k) => meta.categories?.[k])
+  .map((k) => `<a class="pill" href="/explore.html?category=${encodeURIComponent(k)}">${esc(meta.categories[k])}</a>`)
+  .join(''));
+
+// Drop empty params so the Explore URL stays clean
+$('#hero-search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const u = new URLSearchParams();
+  for (const [k, v] of new FormData(e.target)) if (String(v).trim()) u.set(k, String(v).trim());
+  location.href = `/explore.html${u.toString() ? `?${u}` : ''}`;
 });
 
-// How it works
 const steps = [
-  ['search', 'Find an initiative', 'Search medical missions, blood drives and health talks near you, on a list or a map.'],
-  ['check', 'Join in a tap', 'Register in seconds. Hosts approve you, and you get updates right in the app.'],
-  ['heart', 'Show up and help', 'Your attendance is recorded, so your volunteer history grows with every initiative.'],
+  ['Discover', 'Browse missions, blood drives and seminars by category, date, or on the map.'],
+  ['Join', 'Reserve a slot in seconds. You get notified the moment the host approves you.'],
+  ['Host', 'Publish your own initiative, manage volunteers, and take attendance in one place.'],
 ];
-$('#steps').innerHTML = steps
-  .map(([ic, title, text]) => `<div class="card step"><div class="icon-circle">${icon(ic, 24)}</div><h3>${esc(title)}</h3><p>${esc(text)}</p></div>`)
-  .join('');
+$('#steps').innerHTML = steps.map(([t, d], i) => `<div class="step"><div class="step-index">0${i + 1}</div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join('');
 
-// "Happening soon": the next open initiatives
 const featured = $('#featured');
-featured.innerHTML = loading();
-try {
-  const [{ data }, meta] = await Promise.all([api('/initiatives', { query: { limit: 6, availability: 'open' } }), getMeta()]);
-  featured.innerHTML = data.length
-    ? cardsGrid(data, meta.categories)
-    : emptyState('No open initiatives yet', 'Be the first to host one!', '<a class="btn btn-primary" href="/initiative-form.html">Host an initiative</a>', 'heart');
-} catch (err) {
-  featured.innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;
+async function loadFeatured() {
+  const res = await withState(featured, () => api('/initiatives', { query: { limit: 3, sort: 'soonest' }, redirectOn401: false }), { onRetry: loadFeatured, loadingText: 'Loading initiatives…' });
+  if (!res) return;
+  const { data, meta: m } = res;
+  if (!data.length) {
+    featured.innerHTML = `<div class="card">${emptyHtml({ icon: 'calendar', title: 'No upcoming initiatives yet', text: 'Be the first to organize a healthcare activity in your community.', action: '<a href="/initiative-form.html" class="btn btn-primary">Host an initiative</a>' })}</div>`;
+    $('#view-all').hidden = true;
+  } else {
+    featured.innerHTML = `<div class="grid grid-3">${data.map((i) => initiativeCardHtml(i, meta)).join('')}</div>`;
+    if (m?.total > data.length) $('#view-all').textContent = `View all ${m.total}`;
+  }
 }
+loadFeatured();

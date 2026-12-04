@@ -62,7 +62,6 @@ app.get('/api/health', (req, res) => {
     data: {
       status: 'ok',
       database: isDbReady() ? 'connected' : 'unavailable',
-      ai: env.gemini.enabled ? 'enabled' : 'disabled',
       email: env.gmail.enabled ? 'enabled' : 'disabled',
     },
   });
@@ -81,7 +80,6 @@ app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/chat', require('./routes/chat'));
 app.use('/api/organizations', require('./routes/organizations'));
 app.use('/api/admin', require('./routes/admin'));
-app.use('/api/ai', require('./routes/ai'));
 app.use('/api/files', require('./routes/files'));
 app.use('/api', notFoundApi);
 

@@ -1,178 +1,134 @@
-// One organization (organization.html?id=...): profile, members, initiatives. Owners/admins can manage it.
-import { api } from '/js/api.js';
-import { initPage, getMeta, esc, icon, avatar, verifiedTick, loading, emptyState, toast, param, $, $$ } from '/js/ui.js';
-import { cardsGrid, openModal } from '/js/cards.js';
+import { api, getMeta, session, imageUrl } from '../api.js';
+import { initPage } from '../layout.js';
+import {
+  $, esc, icon, withState, emptyHtml, initiativeCardHtml, person, params, alertBox, confirmDialog, openModal, toast, setBusy, showErrors, clearErrors,
+} from '../ui.js';
 
-const me = await initPage({ active: 'organizations' });
+await initPage();
 const meta = await getMeta();
-const id = param('id');
 const root = $('#root');
-let org = null;
+const id = params().get('id');
 
-const ROLE_BADGE = { owner: 'badge-coral', admin: 'badge-blue', member: 'badge-gray' };
-
-function logo(o) {
-  return o.logo
-    ? `<img src="/api/files/public/${esc(o.logo)}" alt="" style="width:88px;height:88px;border-radius:20px;object-fit:cover">`
-    : `<span class="avatar avatar-lg" style="border-radius:20px;background:var(--teal-light);color:var(--teal-dark)">${icon('building', 40)}</span>`;
-}
-
-async function load() {
-  root.innerHTML = loading();
-  try {
-    ({ data: org } = await api(`/organizations/${encodeURIComponent(id || '')}`));
-  } catch (err) {
-    root.innerHTML = emptyState('Organization not found', err.status === 404 ? 'It may have been deactivated.' : err.message, '<a class="btn btn-primary" href="/organizations.html">All organizations</a>', 'building');
-    return;
-  }
-  document.title = `${org.name} — GoodNeighbor Health`;
-  const canManage = ['owner', 'admin'].includes(org.myRole) || me?.role === 'admin';
-  const isOwner = org.myRole === 'owner' || me?.role === 'admin';
-  const c = org.contact || {};
-
+function render(o) {
+  document.title = `${o.name} — GoodNeighbor Health`;
+  const manager = ['owner', 'admin'].includes(o.myRole) || session.isAdmin;
+  const isOwner = o.myRole === 'owner' || session.isAdmin;
   root.innerHTML = `
-    ${org.status === 'deactivated' ? `<div class="notice notice-error">This organization was deactivated by an administrator${org.deactivatedReason ? `: ${esc(org.deactivatedReason)}` : '.'}</div>` : ''}
-    <div class="card mb-3"><div class="card-body row" style="gap:24px;align-items:center">
-      ${logo(org)}
-      <div style="flex:1;min-width:220px">
-        <div class="row mb-2"><span class="i-cat">${esc(meta.organizationTypes[org.type] || 'Organization')}</span>${org.verificationStatus === 'verified' ? `<span class="badge badge-green">${icon('verified', 14)} Verified</span>` : '<span class="badge badge-gray">Not yet verified</span>'}</div>
-        <h1 class="mb-0">${esc(org.name)}</h1>
-        <div class="row text-sm muted mt-2">${org.location ? `<span>${icon('pin', 14)} ${esc(org.location)}</span>` : ''}<span>${icon('users', 14)} ${org.memberCount} member${org.memberCount === 1 ? '' : 's'}</span></div>
-      </div>
-      <div class="row">
-        ${canManage ? '<button class="btn btn-secondary btn-sm" id="edit-btn">Edit</button>' : ''}
-        ${canManage && org.status === 'active' ? '<a class="btn btn-primary btn-sm" href="/initiative-form.html">+ Host as this org</a>' : ''}
-        ${org.myRole && org.myRole !== 'owner' ? '<button class="btn btn-ghost btn-sm" id="leave-btn">Leave</button>' : ''}
-      </div>
-    </div></div>
-
+    ${o.status === 'deactivated' ? `<div class="mb-2">${alertBox('warning', `This organization has been deactivated by the administrators.${o.deactivatedReason ? ` Reason: ${esc(o.deactivatedReason)}` : ''} Past initiatives remain in the record.`)}</div>` : ''}
     <div class="layout-sidebar">
       <div class="stack">
-        <div class="card"><div class="card-body"><h2>About</h2>${org.description ? `<p class="prose mb-0">${esc(org.description)}</p>` : '<p class="muted mb-0">No description yet.</p>'}
-          ${c.email || c.phone || c.website ? `<div class="stack-sm mt-3 text-sm">${c.email ? `<span>${icon('chat', 14)} <a href="mailto:${esc(c.email)}">${esc(c.email)}</a></span>` : ''}${c.phone ? `<span>☎ ${esc(c.phone)}</span>` : ''}${c.website ? `<span>🌐 <a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer">${esc(c.website)}</a></span>` : ''}</div>` : ''}
-        </div></div>
-        <section><h2>Initiatives</h2>${org.initiatives.length ? cardsGrid(org.initiatives, meta.categories) : `<div class="card">${emptyState('No initiatives yet', canManage ? 'Host one under this organization.' : '', '', 'heart')}</div>`}</section>
+        <div class="card"><div class="card-body row" style="gap:20px;align-items:flex-start">
+          <span class="avatar avatar-lg" style="border-radius:16px">${o.logo ? `<img src="${imageUrl(o.logo)}" alt="">` : icon('building')}</span>
+          <div class="grow"><h1 class="mb-0">${esc(o.name)} ${o.verificationStatus === 'verified' ? `<span class="verified">${icon('shieldCheck')} Verified</span>` : ''}</h1>
+            <p class="muted mb-1">${esc(meta.organizationTypes[o.type] || '')}${o.location ? ` · ${esc(o.location)}` : ''}</p>
+            ${o.description ? `<p class="pre-line mb-0">${esc(o.description)}</p>` : ''}
+            <div class="row mt-2 text-sm" style="gap:16px">${o.contact?.email ? `<a href="mailto:${esc(o.contact.email)}">${esc(o.contact.email)}</a>` : ''}${o.contact?.phone ? `<span>${esc(o.contact.phone)}</span>` : ''}${o.contact?.website ? `<a href="${esc(o.contact.website)}" target="_blank" rel="noopener nofollow">Website</a>` : ''}</div>
+          </div></div></div>
+        <div><h2>Initiatives</h2>${o.initiatives.length ? `<div class="grid grid-2">${o.initiatives.map((i) => initiativeCardHtml(i, meta, { showRegStatus: false })).join('')}</div>` : `<div class="card">${emptyHtml({ icon: 'calendar', title: 'No published initiatives yet' })}</div>`}</div>
       </div>
-      <aside class="card sticky">
-        <div class="card-header"><h3>Members</h3>${canManage ? '<button class="btn btn-secondary btn-sm" id="add-btn">+ Add</button>' : ''}</div>
-        <div class="list-rows">${org.members.map((m) => `<div>
-          ${avatar(m.user, 'sm')}
-          <div style="flex:1;min-width:0"><a href="/user.html?id=${esc(m.user._id)}"><strong class="text-sm">${esc(m.user.fullName)}</strong></a> ${verifiedTick(m.user)}
-            ${m.user.email ? `<div class="text-xs muted">${esc(m.user.email)}</div>` : ''}</div>
-          ${isOwner && m.role !== 'owner'
-            ? `<select class="select" style="width:auto;padding:4px 30px 4px 10px;font-size:0.8rem" data-role="${esc(m.user._id)}" aria-label="Role">
-                ${['member', 'admin', 'owner'].map((r) => `<option value="${r}" ${r === m.role ? 'selected' : ''}>${r === 'owner' ? 'Make owner' : r}</option>`).join('')}</select>`
-            : `<span class="badge ${ROLE_BADGE[m.role]}">${esc(m.role)}</span>`}
-          ${canManage && m.role !== 'owner' && String(m.user._id) !== String(me?._id) ? `<button class="icon-btn" style="border:0;background:none;width:30px;height:30px" data-remove="${esc(m.user._id)}" data-name="${esc(m.user.fullName)}" aria-label="Remove ${esc(m.user.fullName)}">${icon('x', 16)}</button>` : ''}
-        </div>`).join('')}</div>
+      <aside class="stack">
+        <div class="card"><div class="card-header"><h3>Members (${o.memberCount})</h3>${manager && o.status === 'active' ? '<button class="btn btn-sm btn-primary" id="add-member">Add</button>' : ''}</div>
+          <ul class="list">${o.members.map((m) => `<li class="list-item">${person(m.user, { sub: esc(m.role) + (m.user.email ? ` · ${esc(m.user.email)}` : '') })}
+            ${(isOwner && m.role !== 'owner') || (manager && m.role === 'member') ? `<div class="dropdown"><button class="btn btn-sm btn-ghost" data-menu="${esc(m.user._id)}" aria-label="Member actions">⋯</button></div>` : ''}
+            ${session.user && String(m.user._id) === String(session.user._id) && m.role !== 'owner' ? '<button class="btn btn-sm btn-ghost" id="leave-btn">Leave</button>' : ''}
+          </li>`).join('')}</ul></div>
+        ${manager && o.status === 'active' ? `<button class="btn btn-secondary btn-block" id="edit-org">${icon('edit')} Edit organization</button>` : ''}
+        ${manager ? `<a class="btn btn-primary btn-block" href="/initiative-form.html">Host an initiative for ${esc(o.name)}</a>` : ''}
       </aside>
     </div>`;
 
-  bind();
-}
-
-function bind() {
-  $('#edit-btn')?.addEventListener('click', async () => {
-    const c = org.contact || {};
-    const ok = await openModal({
-      title: 'Edit organization',
-      fields: `<div class="field"><label for="e-name">Name</label><input class="input" id="e-name" name="name" value="${esc(org.name)}" maxlength="120" required></div>
-        <div class="field"><label for="e-type">Type</label><select class="select" id="e-type" name="type">${Object.entries(meta.organizationTypes).map(([k, l]) => `<option value="${esc(k)}" ${k === org.type ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
-        <div class="field"><label for="e-loc">Location</label><input class="input" id="e-loc" name="location" value="${esc(org.location || '')}" maxlength="200"></div>
-        <div class="field"><label for="e-desc">Description</label><textarea class="textarea" id="e-desc" name="description" rows="4" maxlength="3000">${esc(org.description || '')}</textarea></div>
-        <div class="form-grid" style="margin-top:0">
-          <div class="field"><label for="e-email">Contact email</label><input class="input" id="e-email" name="email" type="email" value="${esc(c.email || '')}"></div>
-          <div class="field"><label for="e-phone">Contact phone</label><input class="input" id="e-phone" name="phone" value="${esc(c.phone || '')}" maxlength="30"></div>
-          <div class="field span-2"><label for="e-web">Website</label><input class="input" id="e-web" name="website" value="${esc(c.website || '')}" placeholder="https://"></div>
-        </div>
-        <div class="field"><label for="e-logo">New logo (optional)</label><input class="input" id="e-logo" name="logoFile" type="file" accept="image/jpeg,image/png,image/webp"></div>`,
-      submitLabel: 'Save',
-      onSubmit: async (v, f) => {
-        const body = { name: v.name, type: v.type, location: v.location, description: v.description, contact: { email: v.email, phone: v.phone, website: v.website } };
-        const file = f.elements.logoFile.files[0];
-        if (file) {
-          const fd = new FormData();
-          fd.append('image', file);
-          fd.append('purpose', 'logo');
-          body.logo = (await api('/files/images', { method: 'POST', form: fd })).data.fileId;
-        }
-        await api(`/organizations/${org._id}`, { method: 'PATCH', body });
-      },
-    });
-    if (ok) {
-      toast('Organization updated');
-      load();
-    }
-  });
-
-  $('#add-btn')?.addEventListener('click', async () => {
-    const isOwner = org.myRole === 'owner' || me?.role === 'admin';
-    const ok = await openModal({
-      title: 'Add a member',
-      intro: 'They need a GoodNeighbor account first.',
-      fields: `<div class="field"><label for="m-email">Their email</label><input class="input" id="m-email" name="email" type="email" required></div>
-        <div class="field"><label for="m-role">Role</label><select class="select" id="m-role" name="role"><option value="member">Member</option>${isOwner ? '<option value="admin">Admin (can manage the organization)</option>' : ''}</select></div>`,
-      submitLabel: 'Add member',
-      onSubmit: (v) => api(`/organizations/${org._id}/members`, { method: 'POST', body: v }),
-    });
-    if (ok) {
-      toast('Member added');
-      load();
-    }
-  });
-
-  $$('[data-role]').forEach((sel) =>
-    sel.addEventListener('change', async () => {
-      const role = sel.value;
-      if (role === 'owner') {
-        const ok = await openModal({
-          title: 'Transfer ownership?',
-          intro: 'They become the owner, and you become an admin. Only the new owner can undo this.',
-          submitLabel: 'Transfer ownership',
-          danger: true,
-          onSubmit: () => api(`/organizations/${org._id}/members/${sel.dataset.role}`, { method: 'PATCH', body: { role } }),
-        });
-        if (!ok) return load();
-      } else {
-        try {
-          await api(`/organizations/${org._id}/members/${sel.dataset.role}`, { method: 'PATCH', body: { role } });
-        } catch (err) {
-          toast(err.message, 'error');
-          return load();
-        }
-      }
-      toast('Role updated');
-      load();
-    })
-  );
-
-  $$('[data-remove]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      const ok = await openModal({
-        title: `Remove ${b.dataset.name}?`,
-        submitLabel: 'Remove',
-        danger: true,
-        onSubmit: () => api(`/organizations/${org._id}/members/${b.dataset.remove}`, { method: 'DELETE' }),
-      });
-      if (ok) {
-        toast('Member removed');
-        load();
-      }
-    })
-  );
-
+  $('#add-member')?.addEventListener('click', () => addMember(o));
+  $('#edit-org')?.addEventListener('click', () => editOrg(o));
   $('#leave-btn')?.addEventListener('click', async () => {
-    const ok = await openModal({
-      title: `Leave ${org.name}?`,
-      submitLabel: 'Leave',
-      danger: true,
-      onSubmit: () => api(`/organizations/${org._id}/members/${me._id}`, { method: 'DELETE' }),
-    });
-    if (ok) {
-      toast('You left the organization');
-      load();
-    }
+    const ok = await confirmDialog({ title: `Leave ${o.name}?`, message: 'You will no longer be able to host initiatives under this organization.', confirmText: 'Leave', danger: true });
+    if (!ok) return;
+    try { await api(`/organizations/${o._id}/members/${session.user._id}`, { method: 'DELETE' }); toast('You left the organization.', 'success'); load(); } catch (err) { toast(err.message, 'error'); }
   });
+  root.querySelectorAll('[data-menu]').forEach((b) => b.addEventListener('click', () => memberMenu(o, o.members.find((m) => String(m.user._id) === b.dataset.menu), isOwner)));
 }
 
+function memberMenu(o, m, isOwner) {
+  const modal = openModal({
+    title: m.user.fullName,
+    body: `<p class="text-sm muted">Current role: <strong>${esc(m.role)}</strong></p><div class="stack-sm">
+      ${isOwner && m.role === 'member' ? '<button class="btn btn-secondary btn-block" data-act="admin">Make organization admin</button>' : ''}
+      ${isOwner && m.role === 'admin' ? '<button class="btn btn-secondary btn-block" data-act="member">Change to regular member</button>' : ''}
+      ${isOwner ? '<button class="btn btn-secondary btn-block" data-act="owner">Transfer ownership</button>' : ''}
+      <button class="btn btn-danger btn-block" data-act="remove">Remove from organization</button></div>`,
+  });
+  modal.el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', async () => {
+    const act = b.dataset.act;
+    if (act === 'owner') {
+      const ok = await confirmDialog({ title: 'Transfer ownership?', message: `${m.user.fullName} will become the owner and you will become an admin.`, confirmText: 'Transfer', danger: true });
+      if (!ok) return;
+    }
+    if (act === 'remove') {
+      const ok = await confirmDialog({ title: `Remove ${m.user.fullName}?`, message: 'They will no longer be able to host under this organization.', confirmText: 'Remove', danger: true });
+      if (!ok) return;
+    }
+    try {
+      if (act === 'remove') await api(`/organizations/${o._id}/members/${m.user._id}`, { method: 'DELETE' });
+      else await api(`/organizations/${o._id}/members/${m.user._id}`, { method: 'PATCH', body: { role: act } });
+      modal.close();
+      toast('Membership updated.', 'success');
+      load();
+    } catch (err) { toast(err.message, 'error'); }
+  }));
+}
+
+function addMember(o) {
+  const m = openModal({
+    title: 'Add a member',
+    body: `<form id="mem-form" class="stack" novalidate><div class="field"><label for="m-email">Member's account email</label><input class="input" id="m-email" name="email" type="email"><span class="hint">They need a GoodNeighbor account first.</span></div>
+      ${o.myRole === 'owner' || session.isAdmin ? '<div class="field"><label for="m-role">Role</label><select class="select" id="m-role" name="role"><option value="member">Member</option><option value="admin">Admin (can host and manage members)</option></select></div>' : ''}</form>`,
+    footer: '<button class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary" id="m-save">Add member</button>',
+  });
+  const f = m.el.querySelector('#mem-form');
+  const btn = m.el.querySelector('#m-save');
+  btn.onclick = async () => {
+    clearErrors(f);
+    const email = f.email.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { showErrors(f, { email: 'Enter a valid email' }); return; }
+    setBusy(btn, true, 'Adding…');
+    try {
+      await api(`/organizations/${o._id}/members`, { method: 'POST', body: { email, role: f.role?.value || 'member' } });
+      m.close(); toast('Member added.', 'success'); load();
+    } catch (err) { setBusy(btn, false); showErrors(f, err.details); toast(err.message, 'error'); }
+  };
+}
+
+function editOrg(o) {
+  const m = openModal({
+    title: 'Edit organization',
+    size: 'modal-lg',
+    body: `<form id="e-form" class="form-grid" novalidate>
+      <div class="field span-2"><label for="e-name">Name</label><input class="input" id="e-name" name="name" maxlength="120" value="${esc(o.name)}"></div>
+      <div class="field"><label for="e-type">Type</label><select class="select" id="e-type" name="type">${Object.entries(meta.organizationTypes).map(([k, v]) => `<option value="${k}" ${k === o.type ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label for="e-loc">Location</label><input class="input" id="e-loc" name="location" maxlength="200" value="${esc(o.location || '')}"></div>
+      <div class="field span-2"><label for="e-desc">Description</label><textarea class="textarea" id="e-desc" name="description" maxlength="3000">${esc(o.description || '')}</textarea></div>
+      <div class="field"><label for="e-email">Contact email</label><input class="input" id="e-email" name="contact.email" value="${esc(o.contact?.email || '')}"></div>
+      <div class="field"><label for="e-phone">Contact phone</label><input class="input" id="e-phone" name="contact.phone" value="${esc(o.contact?.phone || '')}"></div>
+      <div class="field span-2"><label for="e-web">Website</label><input class="input" id="e-web" name="contact.website" value="${esc(o.contact?.website || '')}"></div></form>`,
+    footer: '<button class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-primary" id="e-save">Save</button>',
+  });
+  const f = m.el.querySelector('#e-form');
+  const btn = m.el.querySelector('#e-save');
+  btn.onclick = async () => {
+    clearErrors(f);
+    setBusy(btn, true, 'Saving…');
+    try {
+      await api(`/organizations/${o._id}`, {
+        method: 'PATCH',
+        body: { name: f.name.value.trim(), type: f.type.value, location: f.location.value.trim(), description: f.description.value.trim(), contact: { email: f['contact.email'].value.trim(), phone: f['contact.phone'].value.trim(), website: f['contact.website'].value.trim() } },
+      });
+      m.close(); toast('Organization updated.', 'success'); load();
+    } catch (err) { setBusy(btn, false); showErrors(f, err.details); toast(err.message, 'error'); }
+  };
+}
+
+async function load() {
+  if (!id) { root.innerHTML = alertBox('error', 'No organization specified.'); return; }
+  const res = await withState(root, () => api(`/organizations/${encodeURIComponent(id)}`, { redirectOn401: false }), { onRetry: load });
+  if (res) render(res.data);
+}
 load();

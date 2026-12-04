@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Admin — GoodNeighbor Health</title>
+  <title>Admin dashboard — GoodNeighbor Health</title>
   <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
@@ -11,21 +11,17 @@
   <header id="site-header" class="site-header"></header>
   <main class="page">
     <div class="container">
-      <div class="page-header">
-        <div><h1>Admin</h1><p>Verify professionals and organizations, keep accounts safe, and monitor activity.</p></div>
-      </div>
-      <div class="tabs" role="tablist" id="tabs">
+      <div class="page-header"><div><h1>Admin dashboard</h1><p>Platform oversight, professional verification, and moderation.</p></div></div>
+      <div class="tabs" role="tablist" aria-label="Admin sections" id="tabs">
         <button class="tab" role="tab" data-tab="overview" aria-selected="true">Overview</button>
-        <button class="tab" role="tab" data-tab="verifications" aria-selected="false">Verifications <span class="badge badge-amber" id="ver-count" hidden></span></button>
-        <button class="tab" role="tab" data-tab="users" aria-selected="false">Users</button>
-        <button class="tab" role="tab" data-tab="initiatives" aria-selected="false">Initiatives</button>
-        <button class="tab" role="tab" data-tab="organizations" aria-selected="false">Organizations</button>
-        <button class="tab" role="tab" data-tab="payments" aria-selected="false">Payments</button>
-        <button class="tab" role="tab" data-tab="activity" aria-selected="false">Activity log</button>
+        <button class="tab" role="tab" data-tab="verifications">Verifications <span class="badge badge-red" id="ver-count" hidden></span></button>
+        <button class="tab" role="tab" data-tab="users">Users</button>
+        <button class="tab" role="tab" data-tab="initiatives">Initiatives</button>
+        <button class="tab" role="tab" data-tab="organizations">Organizations</button>
+        <button class="tab" role="tab" data-tab="payments">Payments</button>
+        <button class="tab" role="tab" data-tab="activity">Activity log</button>
       </div>
-      <div id="filters" class="mb-3"></div>
       <div id="panel"></div>
-      <div id="pager"></div>
     </div>
   </main>
   <footer id="site-footer"></footer>

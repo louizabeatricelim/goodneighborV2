@@ -7,7 +7,6 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 
 const e = process.env;
-const bool = (v, fallback = false) => (v === undefined || v === '' ? fallback : ['true', '1', 'yes', 'on'].includes(String(v).toLowerCase()));
 const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const port = Number(e.PORT) || 3000;
@@ -20,15 +19,6 @@ const env = {
   jwtSecret: e.JWT_SECRET || '',
   jwtExpiresIn: e.JWT_EXPIRES_IN || '7d',
   corsOrigins: list(e.CORS_ORIGINS),
-
-  // Optional: AI assistant (Google Gemini). Off when GEMINI_API_KEY is empty.
-  gemini: {
-    apiKey: e.GEMINI_API_KEY || '',
-    model: e.GEMINI_MODEL || 'gemini-2.5-flash',
-    enabled: Boolean(e.GEMINI_API_KEY),
-    receiptAnalysis: Boolean(e.GEMINI_API_KEY) && bool(e.GEMINI_RECEIPT_ANALYSIS, false),
-    requestsPerHour: Number(e.GEMINI_REQUESTS_PER_HOUR) || 20,
-  },
 
   // Optional: email notifications (Gmail API). Off unless all three Gmail values are set.
   gmail: {

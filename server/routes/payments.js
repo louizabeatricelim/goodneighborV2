@@ -11,8 +11,6 @@ const { saveFile, deleteFile, findFile, streamFile } = require('../utils/gridfs'
 const { isHostOf, loadManageableInitiative } = require('../services/access');
 const { notify } = require('../services/notify');
 const { logActivity } = require('../services/activity');
-const { analyzeReceipt } = require('../services/gemini');
-const { env } = require('../config/env');
 const { PAYMENT_PROVIDERS, UPLOAD } = require('../config/constants');
 
 async function loadPayment(id) {
@@ -32,35 +30,6 @@ function payOut(p) {
 }
 
 /** Background, advisory-only receipt analysis. Never changes payment status. */
-async function runReceiptAnalysis(paymentId, file, fee) {
-  try {
-    await Payment.updateOne({ _id: paymentId }, { $set: { 'aiAnalysis.status': 'pending' } });
-    const ex = await analyzeReceipt(file.buffer, file.mimetype);
-    const pay = await Payment.findById(paymentId);
-    if (!pay) return;
-    const flags = [];
-    if (!ex.looksLikeReceipt) flags.push('Image may not be a payment receipt');
-    if (!ex.referenceNumber) flags.push('Reference number not visible on receipt');
-    else if (Payment.normalizeReference(ex.referenceNumber) !== pay.referenceKey) flags.push(`Reference on receipt (${ex.referenceNumber}) differs from the submitted reference`);
-    if (ex.amount == null) flags.push('Amount not visible on receipt');
-    else {
-      if (Math.abs(ex.amount - pay.amount) > 0.009) flags.push(`Amount on receipt (₱${ex.amount}) differs from the submitted amount (₱${pay.amount})`);
-      if (fee && Math.abs(ex.amount - fee) > 0.009) flags.push(`Amount on receipt (₱${ex.amount}) differs from the registration fee (₱${fee})`);
-    }
-    if (ex.provider && ex.provider !== pay.provider) flags.push(`Receipt looks like ${PAYMENT_PROVIDERS[ex.provider]}, but ${PAYMENT_PROVIDERS[pay.provider]} was selected`);
-    if (ex.referenceNumber) {
-      const key = Payment.normalizeReference(ex.referenceNumber);
-      const dup = await Payment.exists({ _id: { $ne: pay._id }, referenceKey: key, status: { $in: ['pending', 'confirmed'] } });
-      if (dup) flags.push('The reference on this receipt was already used in another submission');
-    }
-    pay.aiAnalysis = { status: 'done', extracted: { referenceNumber: ex.referenceNumber, amount: ex.amount, transactionDate: ex.transactionDate, provider: ex.provider }, flags, analyzedAt: new Date() };
-    await pay.save();
-  } catch (err) {
-    console.error(`[payments] Receipt analysis failed: ${err.message}`);
-    await Payment.updateOne({ _id: paymentId }, { $set: { 'aiAnalysis.status': 'failed', 'aiAnalysis.analyzedAt': new Date() } }).catch(() => {});
-  }
-}
-
 // POST /api/payments (multipart) fields: registrationId, provider, referenceNumber, amount, paidAt; file: receipt
 router.post('/', requireAuth, uploadLimiter, imageUpload.single('receipt'), asyncHandler(async (req, res) => {
   const val = v(req.body);
@@ -106,7 +75,6 @@ router.post('/', requireAuth, uploadLimiter, imageUpload.single('receipt'), asyn
       referenceKey,
       paidAt,
       receipt: receiptId,
-      aiAnalysis: { status: env.gemini.enabled && env.gemini.receiptAnalysis ? 'pending' : 'not_run' },
     });
   } catch (err) {
     await deleteFile('private', receiptId);
@@ -133,10 +101,6 @@ router.post('/', requireAuth, uploadLimiter, imageUpload.single('receipt'), asyn
     email: false,
   });
 
-  if (env.gemini.enabled && env.gemini.receiptAnalysis) {
-    const file = { buffer: req.file.buffer, mimetype: mime };
-    setImmediate(() => runReceiptAnalysis(payment._id, file, init.payment.fee));
-  }
   created(res, payOut(payment));
 }));
 
@@ -145,7 +109,7 @@ router.get('/mine', requireAuth, asyncHandler(async (req, res) => {
   const { page, limit, skip } = pagination(req.query, { defaultLimit: 20 });
   const filter = { user: req.user._id };
   const [items, total] = await Promise.all([
-    Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).select('-aiAnalysis').populate('initiative', 'title'),
+    Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('initiative', 'title'),
     Payment.countDocuments(filter),
   ]);
   ok(res, items.map(payOut), pageMeta(page, limit, total));
@@ -165,7 +129,7 @@ router.get('/initiative/:id', requireAuth, asyncHandler(async (req, res) => {
       .populate('registration', 'status'),
     Payment.countDocuments(filter),
   ]);
-  ok(res, { fee: init.payment?.fee, aiEnabled: env.gemini.enabled && env.gemini.receiptAnalysis, items: items.map(payOut) }, pageMeta(page, limit, total));
+  ok(res, { fee: init.payment?.fee, items: items.map(payOut) }, pageMeta(page, limit, total));
 }));
 
 async function review(req, res, decision) {

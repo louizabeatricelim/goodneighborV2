@@ -439,7 +439,7 @@ router.get('/:id/participants', requireAuth, asyncHandler(async (req, res) => {
 
   const payments = await Payment.find({ registration: { $in: regs.map((r) => r._id) } })
     .sort({ createdAt: -1 })
-    .select('registration status amount provider referenceNumber paidAt receipt createdAt rejectionReason aiAnalysis reviewedAt')
+    .select('registration status amount provider referenceNumber paidAt receipt createdAt rejectionReason reviewedAt')
     .lean();
   const latestPay = new Map();
   const payCount = new Map();

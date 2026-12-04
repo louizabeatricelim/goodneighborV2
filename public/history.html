@@ -3,29 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>My history — GoodNeighbor Health</title>
+  <title>Participation history — GoodNeighbor Health</title>
   <link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body>
   <header id="site-header" class="site-header"></header>
   <main class="page">
-    <div class="container container-sm">
-      <div class="page-header">
-        <div><h1>My volunteering history</h1><p>Every initiative you've registered for, including cancelled ones.</p></div>
-        <div class="field"><label for="status" class="sr-only">Status</label>
-          <select class="select" id="status">
-            <option value="">All statuses</option><option value="pending">Pending approval</option><option value="approved">Approved</option>
-            <option value="attended">Attended</option><option value="absent">Absent</option><option value="declined">Declined</option><option value="cancelled">Cancelled</option>
-          </select></div>
+    <div class="container">
+      <div class="page-header"><div><h1>Participation history</h1><p>Your registrations, attendance, and hosted initiatives. Cancelled records are kept for your history.</p></div><a href="/explore.html" class="btn btn-primary">Find initiatives</a></div>
+      <div class="tabs" role="tablist" aria-label="History" id="tabs">
+        <button class="tab" role="tab" data-tab="upcoming" aria-selected="true">Upcoming</button>
+        <button class="tab" role="tab" data-tab="past">Past & completed</button>
+        <button class="tab" role="tab" data-tab="all">All registrations</button>
+        <button class="tab" role="tab" data-tab="hosted">Hosted by me</button>
       </div>
-      <div class="tabs" role="tablist" id="tabs">
-        <button class="tab" role="tab" data-tab="all" aria-selected="true">All</button>
-        <button class="tab" role="tab" data-tab="upcoming" aria-selected="false">Upcoming</button>
-        <button class="tab" role="tab" data-tab="past" aria-selected="false">Past</button>
-      </div>
-      <div id="summary" class="mb-2"></div>
-      <div id="list"></div>
+      <div id="stats" class="mb-2"></div>
+      <div class="card"><div id="list"></div></div>
       <div id="pager"></div>
     </div>
   </main>

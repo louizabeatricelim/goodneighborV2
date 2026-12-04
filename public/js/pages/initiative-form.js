@@ -1,440 +1,552 @@
-// Create / edit an initiative (initiative-form.html, or ?id=... to edit)
-import { api } from '/js/api.js';
+import { api, getMeta, uploadImage, imageUrl, newIdempotencyKey } from '../api.js';
+import { initPage } from '../layout.js';
 import {
-  initPage, getMeta, esc, icon, notice, toast, showErrors, clearErrors, withLoading, statusBadge, param, $, $$,
-} from '/js/ui.js';
-import { openModal } from '/js/cards.js';
+  $, $$, esc, icon, alertBox, toast, setBusy, showErrors, clearErrors, params, lines, csv, persistForm, confirmDialog,
+  openModal, toLocalParts, fromLocalParts, statusBadge, loadingHtml,
+} from '../ui.js';
+import { locationPicker, searchPlaces, reversePlace } from '../map.js';
 
-const user = await initPage({ active: 'host', requireAuth: true });
+const user = await initPage({ auth: 'user' });
 const meta = await getMeta();
 const form = $('#init-form');
-const editId = param('id');
-const idemKey = (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`).slice(0, 64); // stops double-submits creating twins
-let item = null; // the saved initiative (when editing)
-let canHost = {};
+const editId = params().get('id');
+let current = null; // initiative being edited
+const images = { cover: null, qr: null };
 
-/* ───────── Philippine time helpers: "2026-12-12" + "07:00" <-> ISO ───────── */
-const toISO = (date, time) => (date ? `${date}T${time || '00:00'}:00+08:00` : null);
-function fromISO(iso) {
-  if (!iso) return ['', ''];
-  const d = new Date(iso);
-  const date = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }); // YYYY-MM-DD
-  const time = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', hour12: false });
-  return [date, time];
-}
-const lines = (v) => String(v || '').split('\n').map((s) => s.trim()).filter(Boolean);
-const commas = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
-const val = (id) => $(`#${id}`).value.trim();
+$('#category').insertAdjacentHTML('beforeend', Object.entries(meta.categories).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(''));
 
-/* ───────── Dropdowns ───────── */
-$('#category').insertAdjacentHTML('beforeend', Object.entries(meta.categories).map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join(''));
+/* ─── Organizations the user can host under ─── */
 try {
-  const [{ data: me }, { data: stats }] = await Promise.all([api('/users/me'), api('/initiatives/mine/stats')]);
-  canHost = stats.canHost;
-  const orgs = me.organizations.filter((o) => ['owner', 'admin'].includes(o.role));
+  const { data } = await api('/users/me');
+  const orgs = data.organizations.filter((o) => ['owner', 'admin'].includes(o.role));
   $('#organization').insertAdjacentHTML('beforeend', orgs.map((o) => `<option value="${esc(o._id)}">${esc(o.name)}</option>`).join(''));
-} catch {
-  /* dropdown extras are optional */
-}
+  if (!orgs.length) $('#organization').closest('.field').querySelector('.hint').innerHTML = 'Organizations are optional. <a href="/organizations.html">Create or join one</a>.';
+} catch { /* optional */ }
 
+/* ─── Category hosting rules ─── */
 function updateCategoryHint() {
-  const cat = $('#category').value;
-  const rule = meta.hostingRules[cat];
-  const blocked = cat && rule?.requires?.length && canHost[cat] === false && user.role !== 'admin';
-  $('#category-hint').innerHTML = blocked ? `<span class="bad">${esc(rule.message)}</span> <a href="/profile.html#verification">Get verified →</a>` : '';
+  const c = form.category.value;
+  const rule = meta.hostingRules?.[c];
+  const hint = $('#category-hint');
+  if (!rule) { hint.textContent = ''; return; }
+  const v = user.verification || {};
+  const ok = v.status === 'verified' && rule.requires.includes(v.type);
+  hint.innerHTML = ok
+    ? `<span class="verified">${icon('shieldCheck')} You're verified to host this category.</span>`
+    : `<span style="color:var(--orange)">${esc(rule.message)}</span> <a href="/profile.html#verification">Get verified</a>`;
 }
+form.category.addEventListener('change', updateCategoryHint);
 
-/* ───────── Image uploads (cover photo, payment QR) ───────── */
-const uploads = { cover: null, qr: null };
-function uploadBox(kind, boxId, inputId, label) {
-  const box = $(boxId);
-  const input = $(inputId);
+/* ─── Images ─── */
+function imageBox(kind, boxSel, inputSel, purpose, label) {
+  const box = $(boxSel);
+  const input = $(inputSel);
   const render = () => {
-    box.innerHTML = uploads[kind]
-      ? `<div class="upload-box" role="button" tabindex="0"><img src="/api/files/public/${esc(uploads[kind])}" alt=""><span class="row"><span class="btn btn-secondary btn-sm">Change</span><button type="button" class="btn btn-ghost btn-sm" data-remove>Remove</button></span></div>`
-      : `<div class="upload-box" role="button" tabindex="0">${icon('upload', 26)}<strong>${esc(label)}</strong><span class="text-sm">JPG, PNG or WEBP · up to ${meta.uploads.maxImageMB} MB</span></div>`;
-    const area = box.querySelector('.upload-box');
-    area.addEventListener('click', (e) => {
-      if (e.target.closest('[data-remove]')) {
-        uploads[kind] = null;
-        render();
-        updateReadiness();
-        return;
-      }
-      input.click();
-    });
-    area.addEventListener('keydown', (e) => e.key === 'Enter' && input.click());
+    box.innerHTML = images[kind]
+      ? `<div class="file-preview"><img src="${imageUrl(images[kind])}" alt="${esc(label)} preview"><button type="button" class="btn btn-sm btn-secondary" data-remove>Remove</button></div>`
+      : `<div class="file-drop" role="button" tabindex="0">${icon('upload')}<div><strong>Upload ${esc(label.toLowerCase())}</strong></div><div class="hint">JPG, PNG or WEBP up to ${meta.uploads.maxImageMB} MB</div></div>`;
+    box.querySelector('.file-drop')?.addEventListener('click', () => input.click());
+    box.querySelector('.file-drop')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    box.querySelector('[data-remove]')?.addEventListener('click', () => { images[kind] = null; render(); });
   };
-  input.addEventListener('change', async () => {
-    const file = input.files[0];
+  input.onchange = async () => {
+    const f = input.files[0];
     input.value = '';
-    if (!file) return;
-    if (file.size > meta.uploads.maxImageMB * 1048576) return toast(`That image is over ${meta.uploads.maxImageMB} MB`, 'error');
-    box.innerHTML = '<div class="upload-box"><div class="spinner" style="margin:0"></div>Uploading…</div>';
+    if (!f) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) return toast('Please choose a JPG, PNG or WEBP image.', 'warning');
+    if (f.size > meta.uploads.maxImageMB * 1048576) return toast(`Image must be ${meta.uploads.maxImageMB} MB or smaller.`, 'warning');
+    box.innerHTML = loadingHtml('Uploading…');
     try {
-      const fd = new FormData();
-      fd.append('image', file);
-      fd.append('purpose', kind === 'qr' ? 'qr' : 'cover');
-      const { data } = await api('/files/images', { method: 'POST', form: fd });
-      uploads[kind] = data.fileId;
+      images[kind] = await uploadImage(f, purpose);
     } catch (err) {
       toast(err.message, 'error');
     }
     render();
-  });
+  };
+  render();
   return render;
 }
-const renderCover = uploadBox('cover', '#cover-box', '#cover-input', 'Add a cover photo');
-const renderQr = uploadBox('qr', '#qr-box', '#qr-input', 'Upload your GCash / QR Ph code');
+const renderCover = imageBox('cover', '#cover-box', '#cover-input', 'cover', 'Cover image');
+const renderQr = imageBox('qr', '#qr-box', '#qr-input', 'qr', 'QR code');
 
-/* ───────── Map pin + address lookup (Leaflet + Nominatim / OpenStreetMap) ───────── */
-let map = null;
-let marker = null;
-const NOMINATIM = 'https://nominatim.openstreetmap.org';
+/* ─── Payment toggle ─── */
+const isPaid = () => form.querySelector('input[name=isPaid]:checked')?.value === 'true';
+const syncPaid = () => { $('#paid-fields').hidden = !isPaid(); };
+$$('input[name=isPaid]').forEach((r) => r.addEventListener('change', syncPaid));
 
-function setPin(lat, lng, { lookup = true, zoom = true } = {}) {
-  $('#lat').value = Number(lat).toFixed(6);
-  $('#lng').value = Number(lng).toFixed(6);
-  if (map) {
-    if (!marker) {
-      marker = L.marker([lat, lng], { draggable: true }).addTo(map);
-      marker.on('dragend', () => {
-        const p = marker.getLatLng();
-        setPin(p.lat, p.lng, { zoom: false });
-      });
-    } else marker.setLatLng([lat, lng]);
-    if (zoom) map.setView([lat, lng], Math.max(map.getZoom(), 16));
-  }
-  if (lookup) reverseLookup(lat, lng);
-  updateReadiness();
+/* ─── Description counter ─── */
+const syncCount = () => { $('#desc-count').textContent = form.description.value.length; };
+form.description.addEventListener('input', syncCount);
+
+/* ─── Map picker ─── */
+const latIn = form.lat;
+const lngIn = form.lng;
+let picker = null;
+function initPicker() {
+  const la = parseFloat(latIn.value);
+  const ln = parseFloat(lngIn.value);
+  picker = locationPicker($('#picker'), {
+    lat: Number.isFinite(la) ? la : undefined,
+    lng: Number.isFinite(ln) ? ln : undefined,
+    onChange: (a, b) => { latIn.value = a; lngIn.value = b; form.dispatchEvent(new Event('input')); updateReadiness(); fillFromPin(a, b); },
+  });
 }
 
-function fillAddress(place) {
-  const a = place.address || {};
-  const name = place.name || a.amenity || a.building || a.school || a.hospital || '';
-  const street = [a.house_number, a.road, a.neighbourhood || a.quarter, a.suburb || a.village].filter(Boolean).join(', ');
-  // Only fill empty boxes, so we never overwrite what the host typed
-  const fill = (id, v) => {
-    if (v && !$(id).value.trim()) $(id).value = v;
-  };
-  fill('#loc-name', name);
-  fill('#loc-address', street || place.display_name?.split(',').slice(0, 3).join(','));
-  fill('#loc-city', a.city || a.town || a.municipality || a.village);
-  fill('#loc-province', a.province || a.county || a.state);
-  updateReadiness();
-}
+/* ─── Address search + reverse lookup (Nominatim) ─── */
+const placeQ = $('#place-q');
+const placeResults = $('#place-results');
+const pinStatus = $('#pin-status');
+const LOC_FIELDS = { venue: 'location.name', address: 'location.address', city: 'location.city', province: 'location.province' };
 
-let lookupTimer;
-function reverseLookup(lat, lng) {
+/* Delivery-app style auto-fill: a field we filled from the pin keeps following the pin;
+   once the host types in it, it's theirs and is never overwritten. */
+Object.values(LOC_FIELDS).forEach((n) => form[n].addEventListener('input', () => { delete form[n].dataset.auto; }));
+function autoFill(name, value) {
+  const el = form[name];
+  if (!el || !value) return false;
+  if (el.value.trim() && el.dataset.auto !== '1') return false; // host's own text wins
+  if (el.value === value) return false;
+  el.value = value;
+  el.dataset.auto = '1';
+  // brief highlight so the host notices what changed
+  el.style.transition = 'background-color .6s';
+  el.style.backgroundColor = 'var(--primary-50)';
+  setTimeout(() => { el.style.backgroundColor = ''; }, 900);
+  return true;
+}
+function applyPlace(p) {
+  let n = 0;
+  for (const [key, field] of Object.entries(LOC_FIELDS)) if (autoFill(field, p[key])) n++;
+  if (n) { form.dispatchEvent(new Event('input')); updateReadiness(); }
+  return n;
+}
+function setPinStatus(html) { pinStatus.innerHTML = html; }
+
+let lookupTimer = null;
+let lookupCtl = null;
+function fillFromPin(la, ln) {
+  // Debounce drags and respect Nominatim's 1 request/second policy
   clearTimeout(lookupTimer);
-  $('#pin-status').textContent = 'Pin set. Looking up the address…';
+  lookupCtl?.abort();
+  setPinStatus(`<span class="spinner" style="width:12px;height:12px;border-width:2px;vertical-align:-1px"></span> Finding the address of this spot…`);
   lookupTimer = setTimeout(async () => {
+    lookupCtl = new AbortController();
     try {
-      const res = await fetch(`${NOMINATIM}/reverse?format=jsonv2&addressdetails=1&lat=${lat}&lon=${lng}`, { headers: { 'Accept-Language': 'en' } });
-      const place = await res.json();
-      fillAddress(place);
-      $('#pin-status').textContent = 'Pin set. Check the address below and edit it if needed.';
-    } catch {
-      $('#pin-status').textContent = 'Pin set. We could not look up the address, so please type it below.';
+      const r = await reversePlace(la, ln, { signal: lookupCtl.signal });
+      if (!r) { setPinStatus('Pinned. We couldn\'t find an address here — please type it in.'); return; }
+      applyPlace(r);
+      setPinStatus(`${icon('pin')} <strong>Pinned:</strong> ${esc(r.address || r.label)}. Edit any field above if it's not quite right.`);
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      setPinStatus('Pinned. Address lookup is unavailable right now — please type the address.');
     }
-  }, 700); // wait a bit (Nominatim asks for max 1 request per second)
+  }, 700);
 }
-
-function initMap() {
-  if (!window.L) {
-    $('#picker').hidden = true;
-    $('#pin-status').textContent = 'The map could not load. You can still type the address below.';
-    return;
-  }
-  const c = meta.defaultCenter;
-  map = L.map('picker').setView([c.lat, c.lng], c.zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
-  // Leaflet's default pin images come from unpkg
-  L.Icon.Default.imagePath = 'https://unpkg.com/leaflet@1.9.4/dist/images/';
-  map.on('click', (e) => setPin(e.latlng.lat, e.latlng.lng));
+function choosePlace(p) {
+  latIn.value = p.lat;
+  lngIn.value = p.lng;
+  picker?.set(p.lat, p.lng);
+  applyPlace(p);
+  setPinStatus(`${icon('pin')} <strong>Pinned:</strong> ${esc(p.address || p.label)}. Drag the pin to adjust.`);
+  placeResults.hidden = true;
+  form.dispatchEvent(new Event('input'));
+  updateReadiness();
 }
-
-async function searchPlace() {
-  const q = val('place-q');
-  const list = $('#place-results');
-  if (q.length < 3) return;
-  list.hidden = false;
-  list.innerHTML = '<li class="muted text-sm" style="padding:8px">Searching…</li>';
+async function runPlaceSearch() {
+  const btn = $('#place-btn');
+  const q = placeQ.value.trim() || [form['location.name'].value, form['location.address'].value, form['location.city'].value, form['location.province'].value].filter((s) => s.trim()).join(', ');
+  if (q.length < 3) { toast('Type a place name or address to search.', 'warning'); placeQ.focus(); return; }
+  if (!placeQ.value.trim()) placeQ.value = q;
+  setBusy(btn, true, 'Searching…');
   try {
-    const res = await fetch(`${NOMINATIM}/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=ph&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'en' } });
-    const places = await res.json();
-    list.innerHTML = places.length
-      ? places.map((p, i) => `<li><button type="button" data-i="${i}">${esc(p.display_name)}</button></li>`).join('')
-      : '<li class="muted text-sm" style="padding:8px">No places found. Try a nearby landmark, or tap the map.</li>';
-    $$('button[data-i]', list).forEach((b) =>
-      b.addEventListener('click', () => {
-        const p = places[Number(b.dataset.i)];
-        list.hidden = true;
-        setPin(p.lat, p.lon, { lookup: false });
-        fillAddress(p);
-        $('#pin-status').textContent = 'Pin set. Check the address below and edit it if needed.';
-      })
-    );
-  } catch {
-    list.innerHTML = '<li class="muted text-sm" style="padding:8px">Search is unavailable right now. Tap the map instead.</li>';
+    const found = await searchPlaces(q);
+    if (!found.length) {
+      placeResults.innerHTML = '<li class="text-sm muted" style="padding:8px 10px">No matches. Try a nearby landmark or barangay, or click the map.</li>';
+    } else {
+      placeResults.innerHTML = found.map((p, i) => `<li><button type="button" data-i="${i}">${esc(p.label)}</button></li>`).join('');
+      placeResults.onclick = (e) => { const b = e.target.closest('button[data-i]'); if (b) choosePlace(found[+b.dataset.i]); };
+    }
+    placeResults.hidden = false;
+  } catch (err) {
+    toast(err.message || 'Address search failed.', 'warning');
+  } finally {
+    setBusy(btn, false);
   }
 }
-$('#place-btn').addEventListener('click', searchPlace);
-$('#place-q').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    searchPlace();
-  }
-});
-$('#geo-btn').addEventListener('click', () => {
-  if (!navigator.geolocation) return toast('Your browser cannot share your location', 'error');
+$('#place-btn').onclick = runPlaceSearch;
+placeQ.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runPlaceSearch(); } });
+const onCoordType = () => {
+  const la = parseFloat(latIn.value);
+  const ln = parseFloat(lngIn.value);
+  if (Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180) picker?.set(la, ln);
+};
+const onCoordEdit = () => {
+  onCoordType();
+  const la = parseFloat(latIn.value);
+  const ln = parseFloat(lngIn.value);
+  if (Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180) fillFromPin(la, ln);
+};
+latIn.addEventListener('change', onCoordEdit);
+lngIn.addEventListener('change', onCoordEdit);
+$('#geo-btn').onclick = () => {
+  if (!navigator.geolocation) return toast('Location access is not supported by this browser.', 'warning');
   navigator.geolocation.getCurrentPosition(
-    (p) => setPin(p.coords.latitude, p.coords.longitude),
-    () => toast('Could not get your location. Allow location access, or tap the map.', 'error'),
+    (p) => { latIn.value = p.coords.latitude.toFixed(6); lngIn.value = p.coords.longitude.toFixed(6); onCoordEdit(); form.dispatchEvent(new Event('input')); },
+    () => toast('Could not get your location. Click the map or type coordinates instead.', 'warning'),
     { timeout: 10000 }
   );
-});
-// Typing coordinates by hand moves the pin too
-['#lat', '#lng'].forEach((id) =>
-  $(id).addEventListener('change', () => {
-    const lat = Number(val('lat'));
-    const lng = Number(val('lng'));
-    if (val('lat') && val('lng') && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) setPin(lat, lng, { lookup: false });
-  })
-);
+};
 
-/* ───────── Free / paid ───────── */
-const isPaid = () => form.elements.isPaid.value === 'true';
-function togglePaid() {
-  $('#paid-fields').hidden = !isPaid();
+/* ─── Read / write form ─── */
+function fill(i) {
+  form.title.value = i.title || '';
+  form.category.value = i.category || '';
+  form.organization.value = i.organization?._id || '';
+  form.description.value = i.description || '';
+  const s = toLocalParts(i.startAt); form.startDate.value = s.date; form.startTime.value = s.time;
+  const e = toLocalParts(i.endAt); form.endDate.value = e.date; form.endTime.value = e.time;
+  const d = toLocalParts(i.registrationDeadline); form.deadlineDate.value = d.date; form.deadlineTime.value = d.time;
+  form['location.name'].value = i.location?.name || '';
+  form['location.address'].value = i.location?.address || '';
+  form['location.city'].value = i.location?.city || '';
+  form['location.province'].value = i.location?.province || '';
+  latIn.value = i.coordinates?.lat ?? '';
+  lngIn.value = i.coordinates?.lng ?? '';
+  form.capacity.value = i.capacity ?? '';
+  form.requiresApproval.checked = i.requiresApproval !== false;
+  form.requirements.value = (i.requirements || []).join('\n');
+  form.requiredSkills.value = (i.requiredSkills || []).join(', ');
+  form.eligibility.value = i.eligibility || '';
+  form.registrationInstructions.value = i.registrationInstructions || '';
+  const paid = Boolean(i.payment?.isPaid);
+  form.querySelector(`input[name=isPaid][value="${paid}"]`).checked = true;
+  form['payment.fee'].value = i.payment?.fee ?? '';
+  form['payment.gcashName'].value = i.payment?.gcashName || '';
+  form['payment.gcashNumber'].value = i.payment?.gcashNumber || '';
+  form['payment.bankInstructions'].value = i.payment?.bankInstructions || '';
+  form['payment.instructions'].value = i.payment?.instructions || '';
+  form.checklist.value = (i.checklist || []).join('\n');
+  form.reminders.value = (i.reminders || []).join('\n');
+  form['contact.name'].value = i.contact?.name || '';
+  form['contact.phone'].value = i.contact?.phone || '';
+  form['contact.email'].value = i.contact?.email || '';
+  images.cover = i.coverImage || null;
+  images.qr = i.payment?.qrImage || null;
 }
-$$('input[name=isPaid]').forEach((r) => r.addEventListener('change', () => {
-  togglePaid();
-  updateReadiness();
-}));
 
-/* ───────── Build the request body from the form ───────── */
-function buildBody() {
-  const lat = val('lat');
-  const lng = val('lng');
+function collect() {
+  const num = (v) => (v === '' ? null : Number(v));
   return {
-    title: val('title'),
-    category: val('category') || null,
-    organization: val('organization') || null,
-    description: $('#description').value.trim(),
-    coverImage: uploads.cover,
-    startAt: toISO(val('startDate'), val('startTime')),
-    endAt: toISO(val('endDate'), val('endTime')),
-    registrationDeadline: toISO(val('deadlineDate'), val('deadlineTime') || '23:59'),
-    location: { name: val('loc-name'), address: val('loc-address'), city: val('loc-city'), province: val('loc-province') },
-    lat: lat || null,
-    lng: lng || null,
-    capacity: val('capacity') || null,
-    requiresApproval: $('#requiresApproval').checked,
-    requirements: lines($('#requirements').value),
-    requiredSkills: commas(val('requiredSkills')),
-    eligibility: val('eligibility'),
-    registrationInstructions: $('#registrationInstructions').value.trim(),
-    checklist: lines($('#checklist').value),
-    reminders: lines($('#reminders').value),
+    title: form.title.value.trim(),
+    category: form.category.value || null,
+    organization: form.organization.value || null,
+    description: form.description.value.trim(),
+    coverImage: images.cover,
+    startAt: fromLocalParts(form.startDate.value, form.startTime.value),
+    endAt: fromLocalParts(form.endDate.value, form.endTime.value),
+    registrationDeadline: form.deadlineDate.value ? fromLocalParts(form.deadlineDate.value, form.deadlineTime.value || '23:59') : null,
+    location: {
+      name: form['location.name'].value.trim(),
+      address: form['location.address'].value.trim(),
+      city: form['location.city'].value.trim(),
+      province: form['location.province'].value.trim(),
+    },
+    lat: latIn.value.trim(),
+    lng: lngIn.value.trim(),
+    capacity: num(form.capacity.value),
+    requiresApproval: form.requiresApproval.checked,
+    requirements: lines(form.requirements.value),
+    requiredSkills: csv(form.requiredSkills.value),
+    eligibility: form.eligibility.value.trim(),
+    registrationInstructions: form.registrationInstructions.value.trim(),
     payment: {
       isPaid: isPaid(),
-      fee: isPaid() ? val('fee') : undefined,
-      gcashName: val('gcashName'),
-      gcashNumber: val('gcashNumber'),
-      qrImage: uploads.qr,
-      bankInstructions: $('#bankInstructions').value.trim(),
-      instructions: $('#payInstructions').value.trim(),
+      fee: isPaid() ? num(form['payment.fee'].value) : null,
+      gcashName: form['payment.gcashName'].value.trim(),
+      gcashNumber: form['payment.gcashNumber'].value.trim(),
+      qrImage: isPaid() ? images.qr : null,
+      bankInstructions: form['payment.bankInstructions'].value.trim(),
+      instructions: form['payment.instructions'].value.trim(),
     },
-    contact: { name: val('contactName'), phone: val('contactPhone'), email: val('contactEmail') },
+    checklist: lines(form.checklist.value),
+    reminders: lines(form.reminders.value),
+    contact: {
+      name: form['contact.name'].value.trim(),
+      phone: form['contact.phone'].value.trim(),
+      email: form['contact.email'].value.trim(),
+    },
   };
 }
 
-/* ───────── Live "Publishing checklist" (same rules as the server) ───────── */
-function problems() {
-  const b = buildBody();
-  const p = [];
-  if (b.title.length < 3) p.push('Title (at least 3 characters)');
-  if (!b.category) p.push('Category');
-  if (b.description.length < 30) p.push('Description (at least 30 characters)');
-  if (!b.startAt) p.push('Start date and time');
-  else if (new Date(b.startAt) <= new Date() && (!item || item.status === 'draft')) p.push('Start date must be in the future');
-  if (!b.endAt) p.push('End date and time');
-  else if (b.startAt && new Date(b.endAt) <= new Date(b.startAt)) p.push('End must be after the start');
-  if (b.registrationDeadline && b.startAt && new Date(b.registrationDeadline) > new Date(b.startAt)) p.push('Deadline must be on or before the start');
-  if (!b.location.name) p.push('Venue name');
-  if (!b.location.address) p.push('Complete address');
-  if (!(Number(b.capacity) >= 1)) p.push('Maximum volunteers');
-  if (b.payment.isPaid) {
-    if (!(Number(b.payment.fee) > 0)) p.push('Registration fee');
-    if (!(b.payment.gcashNumber || b.payment.qrImage || b.payment.bankInstructions || b.payment.instructions)) p.push('At least one way to pay');
+/** Client-side mirror of the server's publish checks (server is authoritative). */
+function validate(b, { forPublish }) {
+  const e = {};
+  if (b.title.length < 3) e.title = 'Enter a title (at least 3 characters)';
+  const la = b.lat === '' ? null : Number(b.lat);
+  const ln = b.lng === '' ? null : Number(b.lng);
+  if ((la === null) !== (ln === null)) e.lat = 'Provide both latitude and longitude, or leave both empty';
+  if (la !== null && (!Number.isFinite(la) || la < -90 || la > 90)) e.lat = 'Latitude must be between -90 and 90';
+  if (ln !== null && (!Number.isFinite(ln) || ln < -180 || ln > 180)) e.lng = 'Longitude must be between -180 and 180';
+  if (b.capacity !== null && (!Number.isInteger(b.capacity) || b.capacity < 1)) e.capacity = 'Capacity must be a whole number of at least 1';
+  if (b.startAt && b.endAt && new Date(b.endAt) <= new Date(b.startAt)) e.endAt = 'End must be later than the start';
+  // Drafts too: a new or rescheduled start can't be in the past
+  if (b.startAt && new Date(b.startAt) <= new Date() && !startIsLocked()) e.startAt = 'Start must be in the future';
+  if (b.registrationDeadline && new Date(b.registrationDeadline) <= new Date()) e.registrationDeadline = 'Deadline has already passed';
+  if (b.registrationDeadline && b.startAt && new Date(b.registrationDeadline) > new Date(b.startAt)) e.registrationDeadline = 'Deadline must be on or before the start';
+  if ((form.startDate.value && !form.startTime.value)) e.startTime = 'Set a start time';
+  if ((form.endDate.value && !form.endTime.value)) e.endTime = 'Set an end time';
+  if (b.contact.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(b.contact.email)) e['contact.email'] = 'Enter a valid email';
+  if (b.payment.isPaid && b.payment.fee !== null && !(b.payment.fee > 0)) e['payment.fee'] = 'Fee must be greater than 0';
+  if (forPublish) {
+    if (!b.category) e.category = 'Choose a category';
+    if (b.description.length < 30) e.description = 'Write a description of at least 30 characters';
+    if (!b.startAt) e.startAt = 'Set a start date';
+    else if (new Date(b.startAt) <= new Date() && (!current || current.status === 'draft')) e.startAt = 'Start must be in the future';
+    if (!b.endAt) e.endAt = e.endAt || 'Set an end date';
+    if (b.registrationDeadline && b.startAt && new Date(b.registrationDeadline) > new Date(b.startAt)) e.registrationDeadline = 'Deadline must be on or before the start';
+    if (!b.location.name) e['location.name'] = 'Enter the venue name';
+    if (!b.location.address) e['location.address'] = 'Enter the complete address';
+    if (!b.capacity) e.capacity = e.capacity || 'Set the maximum number of volunteers';
+    if (b.payment.isPaid) {
+      if (!b.payment.fee) e['payment.fee'] = 'Set the registration fee';
+      if (!b.payment.gcashNumber && !b.payment.qrImage && !b.payment.bankInstructions && !b.payment.instructions) e['payment.instructions'] = 'Add at least one way to pay';
+    }
   }
-  if (b.category && canHost[b.category] === false && user.role !== 'admin') p.push('Verification needed for this category');
-  return p;
+  return e;
 }
+
 function updateReadiness() {
-  const p = problems();
-  $('#readiness').innerHTML = p.length
-    ? `<li class="muted">Still needed before publishing:</li>${p.map((x) => `<li><span class="bad">${icon('x', 16)}</span>${esc(x)}</li>`).join('')}`
-    : `<li><span class="ok">${icon('check', 16)}</span><strong>Ready to publish!</strong></li>`;
-  $('#desc-count').textContent = $('#description').value.length;
+  const b = collect();
+  const checks = [
+    ['Title & category', b.title.length >= 3 && b.category],
+    ['Description (30+ characters)', b.description.length >= 30],
+    ['Start and end schedule', b.startAt && b.endAt && new Date(b.endAt) > new Date(b.startAt)],
+    ['Venue name and address', b.location.name && b.location.address],
+    ['Map pin (recommended)', b.lat !== '' && b.lng !== ''],
+    ['Volunteer capacity', b.capacity >= 1],
+    ['Payment details', !b.payment.isPaid || (b.payment.fee > 0 && (b.payment.gcashNumber || b.payment.qrImage || b.payment.bankInstructions || b.payment.instructions))],
+  ];
+  $('#readiness').innerHTML = checks.map(([label, ok]) => `<li class="row" style="gap:8px;padding:4px 0"><span style="color:${ok ? 'var(--green)' : 'var(--gray-500)'}">${icon(ok ? 'checkCircle' : 'clock')}</span><span class="${ok ? '' : 'muted'}">${esc(label)}</span></li>`).join('');
+  $$('#readiness svg').forEach((s) => { s.style.width = '18px'; s.style.height = '18px'; });
 }
 form.addEventListener('input', updateReadiness);
-$('#category').addEventListener('change', updateCategoryHint);
+form.addEventListener('change', updateReadiness);
 
-/* ───────── Save / publish ───────── */
-async function save({ publish }) {
-  notice('#banners', '');
-  clearErrors(form);
-  const body = buildBody();
-  if (!body.title) return showErrors(form, { title: 'Title is required' });
-  try {
-    if (!item) {
-      const { data } = await api('/initiatives', { method: 'POST', body: { ...body, publish }, headers: { 'Idempotency-Key': idemKey } });
-      item = data;
-    } else {
-      ({ data: item } = await api(`/initiatives/${item._id}`, { method: 'PATCH', body }));
-      if (publish && item.status === 'draft') ({ data: item } = await api(`/initiatives/${item._id}/publish`, { method: 'POST' }));
-    }
-    if (item.status === 'published') {
-      toast(publish ? 'Published! Volunteers can now find it.' : 'Changes saved');
-      location.href = `/initiative.html?id=${item._id}`;
-    } else {
-      toast('Draft saved');
-      history.replaceState(null, '', `?id=${item._id}`);
-      renderHeaderBits();
-    }
-  } catch (err) {
-    notice('#banners', err.message);
-    showErrors(form, err.details);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
+/* ─── Schedule guard ───
+   - Start can't be in the past (date picker greys out past days; today's earlier times are flagged).
+   - End can't be before the start; picking a start pre-fills a sensible end.
+   - Registration deadline must fall between now and the start.
+   All times are Asia/Manila. A published initiative that already started keeps its start. */
+function addMinutes(date, time, mins) {
+  const d = new Date(`${date}T${time}:00+08:00`);
+  return toLocalParts(new Date(d.getTime() + mins * 60000));
 }
-
-function renderHeaderBits() {
-  const published = item?.status === 'published';
-  $('#page-title').textContent = item ? (published ? 'Edit initiative' : 'Edit draft') : 'Create an initiative';
-  $('#page-sub').textContent = published ? 'Volunteers are notified if you change the schedule or location.' : 'Save as a draft anytime. Publish when everything is ready.';
-  $('#status-badge').innerHTML = item ? statusBadge(item.displayStatus) : '';
-  $('#actions').innerHTML = published
-    ? `<a class="btn btn-ghost" href="/initiative.html?id=${esc(item._id)}">Cancel</a><button type="button" class="btn btn-primary" id="publish-btn">Save changes</button>`
-    : `<button type="button" class="btn btn-secondary" id="draft-btn">Save draft</button><button type="button" class="btn btn-primary" id="publish-btn">Publish</button>`;
-  $('#draft-btn')?.addEventListener('click', (e) => withLoading(e.currentTarget, () => save({ publish: false })));
-  // Published: the button just saves. Draft/new: it publishes.
-  $('#publish-btn').addEventListener('click', (e) => withLoading(e.currentTarget, () => save({ publish: !published })));
-  if (item?.slotsTaken) $('#capacity-hint').textContent = `At least ${item.slotsTaken} (slots already taken)`;
+function startIsLocked() {
+  return Boolean(current && current.status !== 'draft' && current.startAt && new Date(current.startAt) <= new Date());
 }
-form.addEventListener('submit', (e) => e.preventDefault());
-
-/* ───────── Editing: fill the form with the saved initiative ───────── */
-async function loadForEdit() {
-  try {
-    ({ data: item } = await api(`/initiatives/${encodeURIComponent(editId)}`));
-  } catch (err) {
-    notice('#banners', err.message);
-    form.hidden = true;
-    return;
-  }
-  if (!item.viewer?.isHost && !item.viewer?.isAdmin) {
-    notice('#banners', 'Only the host of this initiative can edit it.');
-    form.hidden = true;
-    return;
-  }
-  if (['cancelled', 'completed'].includes(item.displayStatus)) notice('#banners', `This initiative is ${item.displayStatus} and can no longer be edited.`, 'warn');
-  if (item.displayStatus === 'ongoing') notice('#banners', 'This initiative is in progress. Schedule, location, capacity, category and payment can no longer change.', 'warn');
-
-  const set = (id, v) => {
-    $(`#${id}`).value = v ?? '';
-  };
-  set('title', item.title);
-  set('category', item.category);
-  set('organization', item.organization?._id);
-  set('description', item.description);
-  [['startDate', 'startTime', item.startAt], ['endDate', 'endTime', item.endAt], ['deadlineDate', 'deadlineTime', item.registrationDeadline]].forEach(([d, t, iso]) => {
-    const [date, time] = fromISO(iso);
-    set(d, date);
-    set(t, time);
-  });
-  set('loc-name', item.location?.name);
-  set('loc-address', item.location?.address);
-  set('loc-city', item.location?.city);
-  set('loc-province', item.location?.province);
-  set('capacity', item.capacity);
-  $('#requiresApproval').checked = item.requiresApproval !== false;
-  set('requirements', (item.requirements || []).join('\n'));
-  set('requiredSkills', (item.requiredSkills || []).join(', '));
-  set('eligibility', item.eligibility);
-  set('registrationInstructions', item.registrationInstructions);
-  set('checklist', (item.checklist || []).join('\n'));
-  set('reminders', (item.reminders || []).join('\n'));
-  const pay = item.payment || {};
-  form.elements.isPaid.value = pay.isPaid ? 'true' : 'false';
-  set('fee', pay.fee);
-  set('gcashName', pay.gcashName);
-  set('gcashNumber', pay.gcashNumber);
-  set('bankInstructions', pay.bankInstructions);
-  set('payInstructions', pay.instructions);
-  set('contactName', item.contact?.name);
-  set('contactPhone', item.contact?.phone);
-  set('contactEmail', item.contact?.email);
-  uploads.cover = item.coverImage || null;
-  uploads.qr = pay.qrImage || null;
-  if (item.coordinates) setPin(item.coordinates.lat, item.coordinates.lng, { lookup: false });
+function liveMsg(input, text) {
+  const field = input.closest('.field');
+  let el = field.querySelector('.field-error[data-live]');
+  if (!text) { el?.remove(); input.removeAttribute('aria-invalid'); return; }
+  if (!el) { el = document.createElement('span'); el.className = 'field-error'; el.dataset.live = ''; field.appendChild(el); }
+  el.textContent = text;
+  input.setAttribute('aria-invalid', 'true');
 }
+function scheduleGuard() {
+  const now = toLocalParts(new Date());
+  const sd = form.startDate; const st = form.startTime;
+  const ed = form.endDate; const et = form.endTime;
+  const dd = form.deadlineDate; const dt = form.deadlineTime;
+  const locked = startIsLocked();
 
-/* ───────── AI planning assistant (optional) ───────── */
-$('#ai-icon').innerHTML = icon('sparkles', 20);
-if (!meta.features.ai) {
-  $('#ai-btn').disabled = true;
-  $('#ai-status').textContent = 'The AI assistant is turned off on this server (no GEMINI_API_KEY). You can fill in the form yourself.';
+  sd.min = locked ? '' : now.date;
+  st.min = !locked && sd.value === now.date ? now.time : '';
+  ed.min = sd.value || now.date;
+  et.min = ed.value && ed.value === sd.value && st.value ? st.value : '';
+  dd.min = now.date;
+  dd.max = sd.value || '';
+  dt.max = dd.value && dd.value === sd.value && st.value ? st.value : '';
+
+  // Live messages
+  const startAt = sd.value && st.value ? new Date(fromLocalParts(sd.value, st.value)) : null;
+  const endAt = ed.value && et.value ? new Date(fromLocalParts(ed.value, et.value)) : null;
+  liveMsg(sd, !locked && sd.value && sd.value < now.date ? 'This date has already passed' : '');
+  liveMsg(st, !locked && startAt && startAt <= new Date() && sd.value >= now.date ? 'This time has already passed today' : '');
+  liveMsg(ed, ed.value && sd.value && ed.value < sd.value ? 'End date can’t be before the start date' : '');
+  liveMsg(et, startAt && endAt && endAt <= startAt && ed.value >= sd.value ? 'End time must be after the start time' : '');
+  const deadline = dd.value ? new Date(fromLocalParts(dd.value, dt.value || '23:59')) : null;
+  liveMsg(dd, deadline && dd.value < now.date ? 'This date has already passed'
+    : deadline && startAt && deadline > startAt ? 'Deadline must be on or before the start' : '');
 }
-$('#ai-btn').addEventListener('click', async () => {
-  const catOptions = Object.entries(meta.categories).map(([k, l]) => `<option value="${esc(k)}" ${k === val('category') ? 'selected' : ''}>${esc(l)}</option>`).join('');
-  let result = null;
-  await openModal({
-    title: 'AI planning assistant',
-    intro: 'Tell us your idea. You\'ll review everything before anything is added to the form.',
-    fields: `<div class="field"><label for="ai-cat">Category</label><select class="select" id="ai-cat" name="category">${catOptions}</select></div>
-      <div class="field"><label for="ai-goal">What do you want to do? <span class="req">*</span></label><textarea class="textarea" id="ai-goal" name="goal" rows="3" minlength="10" maxlength="1000" placeholder="e.g. Free blood pressure and sugar checks for seniors in Barangay Carmen">${esc($('#description').value.slice(0, 1000))}</textarea></div>
-      <div class="form-grid" style="margin-top:0">
-        <div class="field"><label for="ai-vol">Volunteers needed</label><input class="input" id="ai-vol" name="expectedVolunteers" type="number" min="1" value="${esc(val('capacity'))}"></div>
-        <div class="field"><label for="ai-dur">Duration</label><input class="input" id="ai-dur" name="duration" maxlength="100" placeholder="e.g. Half day"></div>
-      </div>`,
-    submitLabel: 'Get suggestions',
-    onSubmit: async (v) => {
-      const body = { category: v.category, goal: v.goal, title: val('title') || undefined, location: val('loc-city') || undefined, expectedVolunteers: v.expectedVolunteers || undefined, duration: v.duration || undefined };
-      ({ data: result } = await api('/ai/plan', { method: 'POST', body }));
-    },
-  });
-  if (!result) return;
-  const s = result.suggestions;
-  const block = (title, arr) => (arr?.length ? `<strong>${esc(title)}</strong><ul class="list text-sm">${arr.map((x) => `<li>• ${esc(x)}</li>`).join('')}</ul>` : '');
-  const use = await openModal({
-    title: 'Suggestions',
-    intro: esc(result.notice),
-    fields: `<div class="stack-sm" style="max-height:50vh;overflow:auto">
-      ${s.suggestedTitle ? `<strong>Title</strong><p class="mb-0">${esc(s.suggestedTitle)}</p>` : ''}
-      ${s.description ? `<strong>Description</strong><p class="prose mb-0 text-sm">${esc(s.description)}</p>` : ''}
-      ${block('Requirements', s.requirements)}${block('Preparation checklist', s.preparationChecklist)}${block('Safety reminders', s.safetyReminders)}
-    </div>`,
-    submitLabel: 'Use these in my form',
-  });
-  if (!use) return;
-  if (s.suggestedTitle && !val('title')) $('#title').value = s.suggestedTitle;
-  if (s.description) $('#description').value = s.description;
-  if (s.requirements?.length) $('#requirements').value = s.requirements.join('\n');
-  if (s.preparationChecklist?.length) $('#checklist').value = s.preparationChecklist.join('\n');
-  if (s.safetyReminders?.length) $('#reminders').value = [...lines($('#reminders').value), ...s.safetyReminders].join('\n');
-  updateReadiness();
-  toast('Suggestions added. Review and edit them before publishing.');
+form.startDate.addEventListener('change', () => {
+  const sd = form.startDate.value;
+  if (sd && (!form.endDate.value || form.endDate.value < sd)) form.endDate.value = sd;
+  if (sd && form.deadlineDate.value > sd) form.deadlineDate.value = sd;
+  form.startTime.dispatchEvent(new Event('change'));
 });
+form.startTime.addEventListener('change', () => {
+  const { startDate: sd, startTime: st, endDate: ed, endTime: et } = form;
+  if (!sd.value || !st.value) return scheduleGuard();
+  const endAt = ed.value && et.value ? new Date(fromLocalParts(ed.value, et.value)) : null;
+  const startAt = new Date(fromLocalParts(sd.value, st.value));
+  // Default to a 3-hour activity when the end is empty or no longer after the start
+  if (!endAt || endAt <= startAt) {
+    const e = addMinutes(sd.value, st.value, 180);
+    ed.value = e.date;
+    et.value = e.time;
+  }
+  scheduleGuard();
+  updateReadiness();
+});
+['endDate', 'endTime', 'deadlineDate', 'deadlineTime'].forEach((n) => form[n].addEventListener('change', scheduleGuard));
+form.addEventListener('input', (e) => { if (/^(start|end|deadline)(Date|Time)$/.test(e.target.name || '')) scheduleGuard(); });
+setInterval(scheduleGuard, 60000); // "now" moves while the form is open
 
-/* ───────── Start ───────── */
-initMap();
-if (editId) await loadForEdit();
-togglePaid();
-renderCover();
-renderQr();
-renderHeaderBits();
-updateCategoryHint();
-updateReadiness();
+/* ─── Save / publish ─── */
+const store = persistForm(form, editId ? `edit-${editId}` : 'new-initiative');
+const IDEM_KEY = 'gn_create_idem';
+function idemKey() {
+  let k = sessionStorage.getItem(IDEM_KEY);
+  if (!k) { k = newIdempotencyKey(); sessionStorage.setItem(IDEM_KEY, k); }
+  return k;
+}
+
+async function save(mode) {
+  clearErrors(form);
+  const body = collect();
+  const forPublish = mode === 'publish' || (current && current.status === 'published');
+  const errs = validate(body, { forPublish });
+  if (showErrors(form, errs)) { toast(Object.values(errs)[0], 'warning'); return; }
+  if (forPublish && body.category && meta.hostingRules?.[body.category]) {
+    const rule = meta.hostingRules[body.category];
+    const v = user.verification || {};
+    if (!(v.status === 'verified' && rule.requires.includes(v.type))) {
+      toast(rule.message, 'error', 8000);
+      showErrors(form, { category: 'Verification required for this category' });
+      return;
+    }
+  }
+  if (mode === 'publish') {
+    const ok = await confirmDialog({ title: 'Publish this initiative?', message: 'It will be visible to everyone on Explore, and volunteers can start registering.', confirmText: 'Publish' });
+    if (!ok) return;
+  }
+
+  const btn = $(`[data-action="${mode}"]`);
+  setBusy(btn, true, mode === 'publish' ? 'Publishing…' : 'Saving…');
+  try {
+    let saved;
+    if (!current) {
+      ({ data: saved } = await api('/initiatives', { method: 'POST', body: { ...body, publish: mode === 'publish' }, idempotencyKey: idemKey() }));
+      sessionStorage.removeItem(IDEM_KEY);
+    } else {
+      ({ data: saved } = await api(`/initiatives/${current._id}`, { method: 'PATCH', body }));
+      if (mode === 'publish' && saved.status === 'draft') ({ data: saved } = await api(`/initiatives/${current._id}/publish`, { method: 'POST' }));
+    }
+    store.clear();
+    if (mode === 'publish') {
+      toast('Published! Your initiative is now live.', 'success', 6000);
+      location.href = `/initiative.html?id=${saved._id}`;
+      return;
+    }
+    toast(current?.status === 'published' ? 'Changes saved. Registered volunteers were notified of any schedule or location change.' : 'Draft saved.', 'success', 5000);
+    if (!current) history.replaceState(null, '', `?id=${saved._id}`);
+    setCurrent(saved);
+  } catch (err) {
+    showErrors(form, err.details);
+    toast(err.message, 'error', 8000);
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+function renderActions() {
+  const a = $('#actions');
+  if (!current || current.status === 'draft') {
+    a.innerHTML = `${current ? `<button type="button" class="btn btn-ghost" data-action="delete">${icon('trash')} Delete draft</button>` : ''}
+      <span class="grow"></span>
+      ${current ? `<a class="btn btn-secondary" href="/initiative.html?id=${esc(current._id)}">Preview</a>` : ''}
+      <button type="button" class="btn btn-secondary" data-action="draft">Save draft</button>
+      <button type="button" class="btn btn-primary" data-action="publish">Publish</button>`;
+  } else {
+    a.innerHTML = `<a class="btn btn-ghost" href="/initiative.html?id=${esc(current._id)}">View page</a><span class="grow"></span>
+      <a class="btn btn-secondary" href="/manage.html?id=${esc(current._id)}">Manage participants</a>
+      <button type="button" class="btn btn-primary" data-action="save">Save changes</button>`;
+  }
+  a.querySelector('[data-action=draft]')?.addEventListener('click', () => save('draft'));
+  a.querySelector('[data-action=publish]')?.addEventListener('click', () => save('publish'));
+  a.querySelector('[data-action=save]')?.addEventListener('click', () => save('save'));
+  a.querySelector('[data-action=delete]')?.addEventListener('click', async () => {
+    const ok = await confirmDialog({ title: 'Delete this draft?', message: 'The draft will be removed from your host dashboard.', confirmText: 'Delete draft', danger: true });
+    if (!ok) return;
+    try {
+      await api(`/initiatives/${current._id}`, { method: 'DELETE' });
+      store.clear();
+      toast('Draft deleted.', 'success');
+      location.href = '/host.html';
+    } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+function setCurrent(i) {
+  current = i;
+  $('#page-title').textContent = i ? (i.status === 'draft' ? 'Edit draft' : 'Edit initiative') : 'Create an initiative';
+  $('#status-badge').innerHTML = i ? statusBadge(i.displayStatus) : '';
+  if (i?.status === 'published') {
+    $('#page-sub').textContent = 'Changes to the schedule or location notify registered volunteers automatically.';
+    const locked = i.slotsTaken > 0;
+    form.category.disabled = locked;
+    $$('input[name=isPaid]').forEach((r) => { r.disabled = locked; });
+    form['payment.fee'].disabled = locked && i.payment?.isPaid;
+    $('#capacity-hint').textContent = i.slotsTaken ? `${i.slotsTaken} slot(s) already taken — capacity can't go lower.` : '';
+    form.capacity.min = Math.max(1, i.slotsTaken || 1);
+    const banners = [];
+    if (locked) banners.push(alertBox('info', 'Volunteers have already registered, so the category and free/paid settings are locked.'));
+    if (i.displayStatus === 'ongoing') banners.push(alertBox('warning', 'This initiative is in progress. Schedule, location, capacity and payment can no longer be changed.'));
+    $('#banners').innerHTML = banners.map((b) => `<div class="mb-2">${b}</div>`).join('');
+  }
+  renderActions();
+}
+
+/* ─── Init ─── */
+if (editId) {
+  try {
+    const { data } = await api(`/initiatives/${encodeURIComponent(editId)}`);
+    if (!data.viewer.isHost && !data.viewer.isAdmin) throw new Error('You can only edit initiatives you host.');
+    if (['cancelled', 'completed'].includes(data.displayStatus)) {
+      form.closest('.layout-sidebar').innerHTML = alertBox('warning', `This initiative is ${esc(data.displayStatus)} and can no longer be edited. <a href="/initiative.html?id=${esc(data._id)}">View it</a>`);
+      throw null; // stop init quietly
+    }
+    fill(data);
+    setCurrent(data);
+    if (store.has()) {
+      $('#banners').insertAdjacentHTML('afterbegin', `<div class="mb-2" id="restore-banner">${alertBox('info', 'You have unsaved edits from a previous session on this device. <button type="button" class="link-btn" id="restore-yes">Restore them</button> or <button type="button" class="link-btn" id="restore-no">discard</button>.')}</div>`);
+      $('#restore-yes').onclick = () => { store.restore(); syncPaid(); syncCount(); updateCategoryHint(); onCoordType(); updateReadiness(); scheduleGuard(); $('#restore-banner').remove(); };
+      $('#restore-no').onclick = () => { store.clear(); $('#restore-banner').remove(); };
+    }
+  } catch (err) {
+    if (err) {
+      form.closest('.layout-sidebar').innerHTML = alertBox('error', `${esc(err.message)} <a href="/host.html">Back to host dashboard</a>`);
+    }
+  }
+} else {
+  if (store.restore()) {
+    $('#banners').innerHTML = `<div class="mb-2" id="restore-banner">${alertBox('info', 'We restored the details you were entering earlier on this device. <button type="button" class="link-btn" id="restore-clear">Start over</button>')}</div>`;
+    $('#restore-clear').onclick = () => { store.clear(); location.reload(); };
+  } else {
+    form['contact.name'].value = user.fullName;
+    form['contact.email'].value = user.email;
+    if (user.phone) form['contact.phone'].value = user.phone;
+  }
+  setCurrent(null);
+}
+
+if (document.contains(form)) {
+  syncPaid();
+  syncCount();
+  updateCategoryHint();
+  renderCover();
+  renderQr();
+  updateReadiness();
+  scheduleGuard();
+  initPicker();
+}

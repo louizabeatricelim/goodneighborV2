@@ -331,7 +331,7 @@ router.get('/payments', asyncHandler(async (req, res) => {
   const filter = status === 'all' ? {} : { status };
   const [items, total] = await Promise.all([
     Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)
-      .select('amount provider status createdAt reviewedAt initiative user aiAnalysis.flags')
+      .select('amount provider status createdAt reviewedAt initiative user')
       .populate('user', 'fullName').populate('initiative', 'title'),
     Payment.countDocuments(filter),
   ]);

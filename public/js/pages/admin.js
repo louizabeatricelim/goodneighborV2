@@ -1,382 +1,285 @@
-// Admin page: one tab per area. Each tab has optional filters + a list + actions.
-import { api, session } from '/js/api.js';
+import { api, getMeta, protectedFileUrl } from '../api.js';
+import { initPage } from '../layout.js';
 import {
-  initPage, getMeta, esc, icon, avatar, loading, emptyState, toast, withLoading,
-  fmtDate, fmtDateTime, fmtRange, timeAgo, peso, statusBadge, $, $$,
-} from '/js/ui.js';
-import { renderPager, openModal, placeText } from '/js/cards.js';
+  $, esc, icon, withState, emptyHtml, statusBadge, fmtRange, fmtDateTime, fmtDate, peso, person, alertBox, confirmDialog, openModal, toast,
+  setBusy, setupTabs, params, renderPagination, debounce, categoryLabel, relTime, loadingHtml,
+} from '../ui.js';
 
-const me = await initPage({ active: 'admin', adminOnly: true });
+await initPage({ auth: 'admin' });
 const meta = await getMeta();
-const state = { tab: new URLSearchParams(location.search).get('tab') || 'overview', page: 1, filters: {} };
-
 const panel = $('#panel');
-const badge = (text, color) => `<span class="badge badge-${color}">${esc(text)}</span>`;
-const table = (head, rows) => `<div class="card table-wrap"><table class="table"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
-const reason = (label, min = 0) => `<div class="field"><label for="m-reason">${esc(label)} ${min ? '<span class="req">*</span>' : ''}</label><textarea class="textarea" id="m-reason" name="reason" rows="3" maxlength="1000" ${min ? `minlength="${min}" required` : ''}></textarea></div>`;
+const state = { tab: params().get('tab') || 'overview' };
 
-/** Simple filter bar: fields = [{ name, label, type: 'search'|'select', options }] */
-function renderFilters(fields) {
-  $('#filters').innerHTML = fields.length
-    ? `<form class="card filters" id="filter-form" style="grid-template-columns:repeat(${fields.length},minmax(0,1fr))">${fields.map((f) => `<div class="field"><label for="f-${f.name}">${esc(f.label)}</label>${
-        f.type === 'select'
-          ? `<select class="select" id="f-${f.name}" name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(state.filters[f.name] ?? f.default ?? '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
-          : `<input class="input" id="f-${f.name}" name="${f.name}" type="search" maxlength="100" placeholder="${esc(f.placeholder || '')}" value="${esc(state.filters[f.name] || '')}">`
-      }</div>`).join('')}</form>`
-    : '';
-  let t;
-  $('#filter-form')?.addEventListener('input', (e) => {
-    clearTimeout(t);
-    t = setTimeout(() => {
-      state.filters = Object.fromEntries(new FormData(e.currentTarget || $('#filter-form')));
-      state.page = 1;
-      tabs[state.tab].load();
-    }, e.target.type === 'search' ? 350 : 0);
-  });
-  $('#filter-form')?.addEventListener('submit', (e) => e.preventDefault());
+function stat(label, value, hint) {
+  return `<div class="card stat accent"><div class="stat-label">${esc(label)}</div><div class="stat-value">${esc(value)}</div>${hint ? `<div class="stat-hint">${esc(hint)}</div>` : ''}</div>`;
 }
 
-async function list(path, extra = {}) {
-  const { data, meta: pageMeta } = await api(path, { query: { ...state.filters, ...extra, page: state.page } });
-  renderPager('#pager', pageMeta, (p) => {
-    state.page = p;
-    tabs[state.tab].load();
-  });
-  return data;
-}
-
-/** Fetch a private file with the admin's token and show it (image) or open it (PDF) */
-async function openPrivateFile(url, title) {
-  try {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${session.token}` } });
-    if (!res.ok) throw new Error('Could not open the file');
-    const blob = await res.blob();
-    const href = URL.createObjectURL(blob);
-    if (blob.type === 'application/pdf') {
-      window.open(href, '_blank', 'noopener');
-      return;
-    }
-    await openModal({ title, fields: `<img src="${href}" alt="${esc(title)}" style="max-height:65vh;margin:0 auto;border-radius:10px">`, submitLabel: 'Done' });
-    URL.revokeObjectURL(href);
-  } catch (err) {
-    toast(err.message, 'error');
-  }
-}
-
-/* ═════════ Overview ═════════ */
-async function loadOverview() {
-  renderFilters([]);
-  $('#pager').innerHTML = '';
-  const { data: s } = await api('/admin/stats');
-  const stat = (n, label, cls = '') => `<div class="card stat ${cls}"><strong>${n}</strong><span>${label}</span></div>`;
-  const pay = s.payments || {};
-  panel.innerHTML = `
-    ${s.pendingVerifications ? `<a class="notice notice-warn row-between" style="display:flex" href="?tab=verifications"><span>${icon('shield', 16)} <strong>${s.pendingVerifications}</strong> verification request${s.pendingVerifications > 1 ? 's' : ''} waiting for review</span><span>Review →</span></a>` : ''}
-    <h2>Users</h2>
-    <div class="grid grid-4 mb-3">${stat(s.users.total, 'Total users')}${stat(s.users.newLast30Days, 'New in the last 30 days', 'stat-coral')}${stat(s.users.verifiedProfessionals, 'Verified professionals')}${stat(s.users.suspended, 'Suspended', 'stat-amber')}</div>
-    <h2>Initiatives</h2>
-    <div class="grid grid-4 mb-3">${stat(s.initiatives.upcoming, 'Upcoming')}${stat(s.initiatives.published, 'Published (all time)')}${stat(s.initiatives.completed, 'Completed', 'stat-coral')}${stat(s.initiatives.cancelled, 'Cancelled', 'stat-amber')}</div>
-    <h2>Registrations & payments</h2>
-    <div class="grid grid-4 mb-3">${stat(s.registrations.total, 'Registrations')}${stat(s.registrations.attended || 0, 'Attended', 'stat-coral')}${stat(pay.pending?.count || 0, 'Payments pending', 'stat-amber')}${stat(peso(pay.confirmed?.amount || 0), 'Confirmed payments')}</div>
-    <div class="grid grid-2">${stat(s.organizations, 'Active organizations')}${stat(s.emailFailuresLast30Days, 'Email failures (30 days)', s.emailFailuresLast30Days ? 'stat-amber' : '')}</div>`;
-}
-
-/* ═════════ Verifications ═════════ */
-async function loadVerifications() {
-  renderFilters([{ name: 'status', label: 'Status', type: 'select', default: 'pending', options: [['pending', 'Waiting for review'], ['verified', 'Approved'], ['rejected', 'Rejected'], ['all', 'All']] }]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/verifications');
-  panel.innerHTML = items.length
-    ? table(['Applicant', 'Type', 'Profession', 'Submitted', 'Status', ''], items.map((v) => `<tr>
-        <td><div class="row" style="flex-wrap:nowrap">${avatar(v.user, 'sm')}<div><strong>${esc(v.user?.fullName)}</strong><div class="text-xs muted">${esc(v.user?.email)}</div></div></div></td>
-        <td>${v.professionalType === 'student' ? 'Health student' : 'Licensed'}</td>
-        <td>${esc(v.profession)}</td>
-        <td class="text-sm">${esc(timeAgo(v.createdAt))}</td>
-        <td>${badge(v.status, { pending: 'amber', verified: 'green', rejected: 'red' }[v.status])}${v.reviewedBy ? `<div class="text-xs muted">by ${esc(v.reviewedBy.fullName)}</div>` : ''}</td>
-        <td><button class="btn ${v.status === 'pending' ? 'btn-teal' : 'btn-ghost'} btn-sm" data-review="${esc(v._id)}">${v.status === 'pending' ? 'Review' : 'View'}</button></td>
-      </tr>`))
-    : `<div class="card">${emptyState('No requests here', state.filters.status && state.filters.status !== 'pending' ? '' : 'All caught up!', '', 'shield')}</div>`;
-  $$('[data-review]').forEach((b) => b.addEventListener('click', () => reviewVerification(b.dataset.review)));
-}
-
-async function reviewVerification(vid) {
-  const { data: v } = await api(`/admin/verifications/${vid}`);
-  const row = (label, value) => (value ? `<div class="meta-box"><small>${esc(label)}</small><strong>${esc(value)}</strong></div>` : '');
-  const fields = `<div class="grid grid-2" style="gap:10px">
-      ${row('Name', v.user?.fullName)}${row('Email', v.user?.email)}
-      ${row('Type', v.professionalType === 'student' ? 'Health student' : 'Licensed professional')}${row('Profession / program', v.profession)}
-      ${row('PRC license number', v.prcLicenseNumber)}${row('License expiry', v.licenseExpiry && fmtDate(v.licenseExpiry))}
-      ${row('School', v.school)}${row('Year level', v.yearLevel)}
-    </div>
-    ${v.notes ? `<p class="text-sm"><strong>Notes:</strong> ${esc(v.notes)}</p>` : ''}
-    <div><strong class="text-sm">Documents</strong><div class="row mt-2">${(v.documents || []).map((d, i) => `<button type="button" class="btn btn-secondary btn-sm" data-doc="${esc(d.fileId)}">${icon(d.contentType === 'application/pdf' ? 'list' : 'upload', 14)} ${esc(d.originalName || `Document ${i + 1}`)}</button>`).join('') || '<span class="muted text-sm">None</span>'}</div></div>
-    <p class="text-xs muted mb-0">Check the PRC number on the PRC verification site before approving. Viewing this request is logged.</p>
-    ${v.status !== 'pending' ? `<div class="notice notice-info mb-0">Already ${esc(v.status)}${v.rejectionReason ? `: ${esc(v.rejectionReason)}` : ''}.</div>` : ''}`;
-
-  // Wire up document buttons once the modal is in the page
-  setTimeout(() => $$('[data-doc]').forEach((b) => b.addEventListener('click', () => openPrivateFile(`/api/admin/verifications/${v._id}/documents/${b.dataset.doc}`, 'Verification document'))), 0);
-
-  if (v.status !== 'pending') {
-    await openModal({ title: 'Verification request', fields, submitLabel: 'Done' });
-    return;
-  }
-  const choice = await openModal({
-    title: 'Review verification',
-    fields: `${fields}<div class="radio-cards"><label class="radio-card"><input type="radio" name="decision" value="approve" checked><strong>Approve</strong><span class="text-sm muted">Give a verified badge</span></label><label class="radio-card"><input type="radio" name="decision" value="reject"><strong>Reject</strong><span class="text-sm muted">Reason required</span></label></div>${reason('Reason (required when rejecting)')}`,
-    submitLabel: 'Submit decision',
-    onSubmit: async (vals) => {
-      if (vals.decision === 'reject') {
-        if ((vals.reason || '').trim().length < 5) throw new Error('Write a reason of at least 5 characters so the applicant knows what to fix.');
-        await api(`/admin/verifications/${v._id}/reject`, { method: 'POST', body: { reason: vals.reason } });
-      } else {
-        await api(`/admin/verifications/${v._id}/approve`, { method: 'POST' });
-      }
-    },
-  });
-  if (choice) {
-    toast(choice.decision === 'reject' ? 'Request rejected' : 'Professional verified');
-    refreshCount();
-    loadVerifications();
-  }
-}
-
-/* ═════════ Users ═════════ */
-async function loadUsers() {
-  renderFilters([
-    { name: 'q', label: 'Search', type: 'search', placeholder: 'Name or email' },
-    { name: 'status', label: 'Account', type: 'select', options: [['', 'All'], ['active', 'Active'], ['suspended', 'Suspended']] },
-    { name: 'role', label: 'Role', type: 'select', options: [['', 'All'], ['user', 'User'], ['admin', 'Admin']] },
-    { name: 'verification', label: 'Verification', type: 'select', options: [['', 'All'], ['verified', 'Verified'], ['pending', 'Pending'], ['rejected', 'Rejected'], ['not_submitted', 'Not submitted']] },
-  ]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/users');
-  panel.innerHTML = items.length
-    ? table(['User', 'Role', 'Verification', 'Joined', 'Account', ''], items.map((u) => `<tr>
-        <td><div class="row" style="flex-wrap:nowrap">${avatar(u, 'sm')}<div><strong>${esc(u.fullName)}</strong><div class="text-xs muted">${esc(u.email)}</div></div></div></td>
-        <td>${u.role === 'admin' ? badge('Admin', 'purple') : 'User'}</td>
-        <td>${u.verification?.status === 'verified' ? badge(u.verification.profession || 'Verified', 'green') : `<span class="text-sm muted">${esc((u.verification?.status || 'not_submitted').replace('_', ' '))}</span>`}</td>
-        <td class="text-sm">${esc(fmtDate(u.createdAt))}</td>
-        <td>${u.accountStatus === 'suspended' ? badge('Suspended', 'red') : badge('Active', 'green')}${u.suspendedReason ? `<div class="text-xs muted">${esc(u.suspendedReason)}</div>` : ''}</td>
-        <td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          <button class="btn btn-ghost btn-sm" data-user="${esc(u._id)}">Details</button>
-          ${u.role === 'admin' || u._id === me._id ? '' : u.accountStatus === 'suspended'
-            ? `<button class="btn btn-teal btn-sm" data-status="active" data-id="${esc(u._id)}" data-name="${esc(u.fullName)}">Reactivate</button>`
-            : `<button class="btn btn-danger btn-sm" data-status="suspended" data-id="${esc(u._id)}" data-name="${esc(u.fullName)}">Suspend</button>`}
-        </div></td>
-      </tr>`))
-    : `<div class="card">${emptyState('No users match', '', '', 'users')}</div>`;
-
-  $$('[data-status]').forEach((b) => b.addEventListener('click', async () => {
-    const suspend = b.dataset.status === 'suspended';
-    const ok = await openModal({
-      title: `${suspend ? 'Suspend' : 'Reactivate'} ${b.dataset.name}?`,
-      intro: suspend ? 'They will be logged out everywhere and cannot log in until reactivated. Their history is kept.' : 'They will be able to log in again.',
-      fields: suspend ? reason('Reason (kept for the record)', 3) : '',
-      submitLabel: suspend ? 'Suspend account' : 'Reactivate',
-      danger: suspend,
-      onSubmit: (v) => api(`/admin/users/${b.dataset.id}/status`, { method: 'PATCH', body: { status: b.dataset.status, reason: v.reason } }),
-    });
-    if (ok) {
-      toast(suspend ? 'Account suspended' : 'Account reactivated');
-      loadUsers();
-    }
-  }));
-  $$('[data-user]').forEach((b) => b.addEventListener('click', () => userDetails(b.dataset.user)));
-}
-
-async function userDetails(uid) {
-  const { data } = await api(`/admin/users/${uid}`);
-  const u = data.user;
-  const regs = Object.entries(data.registrations).map(([k, n]) => `${esc(k)}: <strong>${n}</strong>`).join(' · ') || 'None';
-  const verified = u.verification?.status === 'verified';
-  const action = await openModal({
-    title: u.fullName,
-    fields: `<div class="text-sm stack-sm">
-        <div>${esc(u.email)}${u.phone ? ` · ${esc(u.phone)}` : ''}${u.city ? ` · ${esc(u.city)}` : ''}</div>
-        <div><strong>Registrations:</strong> ${regs}</div>
-        <div><strong>Initiatives hosted:</strong> ${data.hosted}</div>
-        <div><strong>Verification:</strong> ${esc(u.verification?.status || 'not_submitted')}${verified ? ` (${esc(u.verification.profession)})` : ''}</div>
-        <details><summary style="cursor:pointer"><strong>Recent activity (${data.activity.length})</strong></summary><ul class="list mt-2">${data.activity.map((a) => `<li class="text-xs">• ${esc(fmtDateTime(a.createdAt))}: ${esc(a.action)}</li>`).join('') || '<li class="muted">None</li>'}</ul></details>
-        <a href="/user.html?id=${esc(u._id)}">Public profile →</a>
-      </div>
-      ${verified ? `<hr style="border:0;border-top:1px solid var(--border);width:100%">${reason('To remove their verified badge (e.g. expired license), write a reason')}` : ''}`,
-    submitLabel: verified ? 'Remove verification' : 'Close',
-    danger: verified,
-    onSubmit: verified
-      ? async (v) => {
-          if ((v.reason || '').trim().length < 5) throw new Error('Write a reason (at least 5 characters) to remove the verification, or click Close.');
-          await api(`/admin/users/${u._id}/revoke-verification`, { method: 'POST', body: { reason: v.reason } });
-        }
-      : undefined,
-  });
-  if (action && verified) {
-    toast('Verification removed');
-    loadUsers();
-  }
-}
-
-/* ═════════ Initiatives ═════════ */
-async function loadInitiatives() {
-  renderFilters([
-    { name: 'q', label: 'Search', type: 'search', placeholder: 'Title' },
-    { name: 'status', label: 'Status', type: 'select', default: 'published', options: [['published', 'Published'], ['draft', 'Drafts'], ['cancelled', 'Cancelled'], ['all', 'All']] },
-    { name: 'category', label: 'Category', type: 'select', options: [['', 'All'], ...Object.entries(meta.categories)] },
-  ]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/initiatives');
-  panel.innerHTML = items.length
-    ? table(['Initiative', 'Host', 'Schedule', 'Slots', 'Status', ''], items.map((i) => `<tr>
-        <td><a href="/initiative.html?id=${esc(i._id)}"><strong>${esc(i.title)}</strong></a><div class="text-xs muted">${esc(meta.categories[i.category] || '–')} · ${esc(placeText(i.location))}</div></td>
-        <td class="text-sm">${esc(i.host?.fullName)}<div class="text-xs muted">${esc(i.hostEmail || '')}</div></td>
-        <td class="text-sm">${esc(fmtRange(i.startAt, i.endAt))}</td>
-        <td class="text-sm">${i.capacity ? `${i.slotsTaken}/${i.capacity}` : '–'}</td>
-        <td>${statusBadge(i.displayStatus)}${i.payment?.isPaid ? ` ${badge(peso(i.payment.fee), 'coral')}` : ''}</td>
-        <td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          ${i.status === 'published' ? `<a class="btn btn-ghost btn-sm" href="/manage.html?id=${esc(i._id)}">Manage</a>` : ''}
-          ${i.status === 'published' && i.displayStatus !== 'completed' ? `<button class="btn btn-danger btn-sm" data-cancel="${esc(i._id)}" data-title="${esc(i.title)}">Cancel</button>` : ''}
-        </div></td>
-      </tr>`))
-    : `<div class="card">${emptyState('No initiatives match', '', '', 'calendar')}</div>`;
-
-  $$('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
-    const ok = await openModal({
-      title: `Cancel "${b.dataset.title}"?`,
-      intro: 'Use this for unsafe, fake or inappropriate initiatives. The host and all registered volunteers are notified. History is kept.',
-      fields: reason('Reason (shown to the host and volunteers)', 3),
-      submitLabel: 'Cancel initiative',
-      danger: true,
-      onSubmit: (v) => api(`/initiatives/${b.dataset.cancel}/cancel`, { method: 'POST', body: { reason: v.reason } }),
-    });
-    if (ok) {
-      toast('Initiative cancelled');
-      loadInitiatives();
-    }
-  }));
-}
-
-/* ═════════ Organizations ═════════ */
-async function loadOrganizations() {
-  renderFilters([
-    { name: 'q', label: 'Search', type: 'search', placeholder: 'Organization name' },
-    { name: 'status', label: 'Status', type: 'select', options: [['all', 'All'], ['active', 'Active'], ['deactivated', 'Deactivated']] },
-  ]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/organizations');
-  panel.innerHTML = items.length
-    ? table(['Organization', 'Created by', 'Members', 'Verification', 'Status', ''], items.map((o) => `<tr>
-        <td><a href="/organization.html?id=${esc(o._id)}"><strong>${esc(o.name)}</strong></a><div class="text-xs muted">${esc(meta.organizationTypes[o.type] || o.type)}${o.location ? ` · ${esc(o.location)}` : ''}</div></td>
-        <td class="text-sm">${esc(o.createdBy?.fullName || '')}<div class="text-xs muted">${esc(o.createdBy?.email || '')}</div></td>
-        <td>${o.memberCount}</td>
-        <td>${o.verificationStatus === 'verified' ? badge('Verified', 'green') : badge('Unverified', 'gray')}</td>
-        <td>${o.status === 'active' ? badge('Active', 'green') : badge('Deactivated', 'red')}${o.deactivatedReason ? `<div class="text-xs muted">${esc(o.deactivatedReason)}</div>` : ''}</td>
-        <td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          <button class="btn ${o.verificationStatus === 'verified' ? 'btn-ghost' : 'btn-teal'} btn-sm" data-verify="${o.verificationStatus === 'verified' ? 'unverified' : 'verified'}" data-id="${esc(o._id)}">${o.verificationStatus === 'verified' ? 'Unverify' : 'Verify'}</button>
-          ${o.status === 'active'
-            ? `<button class="btn btn-danger btn-sm" data-deactivate="${esc(o._id)}" data-name="${esc(o.name)}">Deactivate</button>`
-            : `<button class="btn btn-secondary btn-sm" data-reactivate="${esc(o._id)}">Reactivate</button>`}
-        </div></td>
-      </tr>`))
-    : `<div class="card">${emptyState('No organizations match', '', '', 'building')}</div>`;
-
-  const patch = async (oid, body, msg) => {
-    try {
-      await api(`/admin/organizations/${oid}`, { method: 'PATCH', body });
-      toast(msg);
-      loadOrganizations();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+/** Generic filtered + paginated list section. */
+function listSection({ filtersHtml, fetch, renderItems, emptyTitle }) {
+  let page = 1;
+  panel.innerHTML = `<form class="card filters mb-2" id="af" style="grid-template-columns:2fr repeat(3,minmax(0,1fr))" role="search">${filtersHtml}</form><div class="card" id="al"></div><div id="ap"></div>`;
+  const form = $('#af');
+  const run = async () => {
+    const q = Object.fromEntries([...new FormData(form)].filter(([, v]) => v !== ''));
+    const res = await withState($('#al'), () => fetch({ ...q, page }), { onRetry: run });
+    if (!res) return;
+    if (!res.data.length) { $('#al').innerHTML = emptyHtml({ icon: 'search', title: emptyTitle }); $('#ap').innerHTML = ''; return; }
+    $('#al').innerHTML = renderItems(res.data);
+    renderPagination($('#ap'), res.meta, (p) => { page = p; run(); });
+    bindRow?.(res.data, run);
   };
-  $$('[data-verify]').forEach((b) => b.addEventListener('click', () => withLoading(b, () => patch(b.dataset.id, { verificationStatus: b.dataset.verify }, b.dataset.verify === 'verified' ? 'Organization verified' : 'Verification removed'))));
-  $$('[data-reactivate]').forEach((b) => b.addEventListener('click', () => withLoading(b, () => patch(b.dataset.reactivate, { status: 'active' }, 'Organization reactivated'))));
-  $$('[data-deactivate]').forEach((b) => b.addEventListener('click', async () => {
-    let cancelledCount = 0;
-    const ok = await openModal({
-      title: `Deactivate ${b.dataset.name}?`,
-      intro: 'It disappears from the organization list and its members can no longer host under it. <strong>Its upcoming initiatives are cancelled</strong> and their volunteers are notified. Past initiatives and all history are kept.',
-      fields: reason('Reason (shown to its owners and volunteers)', 3),
-      submitLabel: 'Deactivate',
-      danger: true,
-      onSubmit: async (v) => {
-        const { data } = await api(`/admin/organizations/${b.dataset.deactivate}`, { method: 'PATCH', body: { status: 'deactivated', reason: v.reason } });
-        cancelledCount = data.cancelledInitiatives;
-      },
-    });
-    if (ok) {
-      toast(`Organization deactivated${cancelledCount ? ` · ${cancelledCount} upcoming initiative${cancelledCount > 1 ? 's' : ''} cancelled` : ''}`);
-      loadOrganizations();
-    }
+  let bindRow = null;
+  form.addEventListener('input', debounce(() => { page = 1; run(); }, 350));
+  form.addEventListener('submit', (e) => e.preventDefault());
+  return { run, onBind: (fn) => { bindRow = fn; } };
+}
+
+/* ─── Overview ─── */
+async function overview() {
+  const res = await withState(panel, () => api('/admin/stats'), { onRetry: overview });
+  if (!res) return;
+  const s = res.data;
+  updateVerCount(s.pendingVerifications);
+  const p = s.payments || {};
+  panel.innerHTML = `
+    ${s.pendingVerifications ? `<div class="mb-2">${alertBox('warning', `<strong>${s.pendingVerifications} verification request${s.pendingVerifications === 1 ? '' : 's'}</strong> waiting for review. <button class="link-btn" id="go-ver">Review now</button>`)}</div>` : ''}
+    <div class="grid grid-4 mb-3">
+      ${stat('Users', s.users.total, `${s.users.newLast30Days} new in 30 days · ${s.users.suspended} suspended`)}
+      ${stat('Verified professionals', s.users.verifiedProfessionals, `${s.pendingVerifications} pending review`)}
+      ${stat('Published initiatives', s.initiatives.published, `${s.initiatives.upcoming} upcoming · ${s.initiatives.completed} completed`)}
+      ${stat('Registrations', s.registrations.total, `${s.registrations.attended || 0} attended`)}
+    </div>
+    <div class="grid grid-2">
+      <div class="card"><div class="card-header"><h3>Initiatives</h3></div><div class="card-body"><dl class="dl">
+        <dt>Total (excl. deleted)</dt><dd>${s.initiatives.total}</dd><dt>Drafts</dt><dd>${s.initiatives.drafts}</dd><dt>Published</dt><dd>${s.initiatives.published}</dd>
+        <dt>Completed</dt><dd>${s.initiatives.completed}</dd><dt>Cancelled</dt><dd>${s.initiatives.cancelled}</dd><dt>Active organizations</dt><dd>${s.organizations}</dd></dl></div></div>
+      <div class="card"><div class="card-header"><h3>Registrations & payments</h3></div><div class="card-body"><dl class="dl">
+        ${['pending', 'approved', 'declined', 'cancelled', 'attended', 'absent'].map((k) => `<dt>${k[0].toUpperCase() + k.slice(1)}</dt><dd>${s.registrations[k] || 0}</dd>`).join('')}
+        <dt>Payments pending</dt><dd>${p.pending?.count || 0}</dd><dt>Payments confirmed</dt><dd>${p.confirmed?.count || 0} (${peso(p.confirmed?.amount || 0)})</dd><dt>Payments rejected</dt><dd>${p.rejected?.count || 0}</dd>
+        <dt>Email failures (30d)</dt><dd>${s.emailFailuresLast30Days}${s.emailFailuresLast30Days ? ' <span class="text-xs muted">— in-app notifications were still delivered</span>' : ''}</dd></dl></div></div>
+    </div>`;
+  $('#go-ver')?.addEventListener('click', () => tabs.select('verifications'));
+}
+
+function updateVerCount(n) {
+  const b = $('#ver-count');
+  b.hidden = !n;
+  b.textContent = n;
+}
+
+/* ─── Verifications ─── */
+function verifications() {
+  const sec = listSection({
+    filtersHtml: `<div class="field"><label for="vs">Status</label><select class="select" id="vs" name="status"><option value="pending">Pending</option><option value="verified">Approved</option><option value="rejected">Rejected</option><option value="all">All</option></select></div>`,
+    fetch: (q) => api('/admin/verifications', { query: q }),
+    emptyTitle: 'No verification requests here',
+    renderItems: (items) => `<ul class="list">${items.map((v) => `<li class="list-item">
+      <div class="grow">${person(v.user, { sub: `${esc(v.user?.email || '')} · submitted ${esc(relTime(v.createdAt))}` })}</div>
+      <div class="text-sm" style="min-width:180px"><strong>${esc(v.profession)}</strong><div class="muted">${v.professionalType === 'student' ? `Student${v.school ? ` · ${esc(v.school)}` : ''}` : 'Licensed professional'}</div></div>
+      <span class="badge ${{ pending: 'badge-blue', verified: 'badge-green', rejected: 'badge-red' }[v.status]}">${esc(v.status)}</span>
+      <button class="btn btn-sm btn-primary" data-review="${v._id}">${v.status === 'pending' ? 'Review' : 'View'}</button></li>`).join('')}</ul>`,
+  });
+  sec.onBind((items, run) => {
+    panel.querySelectorAll('[data-review]').forEach((b) => b.addEventListener('click', () => reviewVerification(b.dataset.review, run)));
+  });
+  sec.run();
+}
+
+async function reviewVerification(vid, refresh) {
+  const m = openModal({ title: 'Verification request', size: 'modal-lg', body: loadingHtml() });
+  let v;
+  try { ({ data: v } = await api(`/admin/verifications/${vid}`)); } catch (err) { m.el.querySelector('.modal-body').innerHTML = alertBox('error', esc(err.message)); return; }
+  const body = m.el.querySelector('.modal-body');
+  body.innerHTML = `<div class="stack">
+    ${person(v.user, { size: 'avatar', sub: `${esc(v.user.email)}${v.user.phone ? ` · ${esc(v.user.phone)}` : ''}` })}
+    ${alertBox('info', 'Confidential. Verify against the PRC online verification service and the uploaded documents. Do not share or copy these details.')}
+    <dl class="dl">
+      <dt>Type</dt><dd>${v.professionalType === 'student' ? 'Medical / health-sciences student' : 'Licensed healthcare professional'}</dd>
+      <dt>${v.professionalType === 'student' ? 'Program' : 'Profession'}</dt><dd>${esc(v.profession)}</dd>
+      ${v.prcLicenseNumber ? `<dt>PRC license no.</dt><dd><span class="kbd">${esc(v.prcLicenseNumber)}</span></dd>` : ''}
+      ${v.licenseExpiry ? `<dt>Valid until</dt><dd>${esc(fmtDate(v.licenseExpiry))}</dd>` : ''}
+      ${v.school ? `<dt>School</dt><dd>${esc(v.school)}</dd>` : ''}${v.yearLevel ? `<dt>Year level</dt><dd>${esc(v.yearLevel)}</dd>` : ''}
+      ${v.notes ? `<dt>Notes</dt><dd class="pre-line">${esc(v.notes)}</dd>` : ''}
+      <dt>Submitted</dt><dd>${esc(fmtDateTime(v.createdAt))}</dd>
+      ${v.reviewedAt ? `<dt>Reviewed</dt><dd>${esc(v.reviewedBy?.fullName || '')} · ${esc(fmtDateTime(v.reviewedAt))}</dd>` : ''}
+      ${v.rejectionReason ? `<dt>Rejection reason</dt><dd>${esc(v.rejectionReason)}</dd>` : ''}
+    </dl>
+    <div><strong class="text-sm">Documents</strong><div class="row mt-1">${(v.documents || []).map((d, n) => `<button class="btn btn-sm btn-secondary" data-doc="${d.fileId}">${icon('file')} Document ${n + 1} (${esc((d.contentType || '').split('/')[1] || 'file')})</button>`).join('') || '<span class="muted">None</span>'}</div><div id="doc-view" class="mt-2"></div></div>
+  </div>`;
+  if (v.status === 'pending') {
+    const foot = document.createElement('div');
+    foot.className = 'modal-foot';
+    foot.innerHTML = '<button class="btn btn-danger" id="v-reject">Reject</button><button class="btn btn-success" id="v-approve">Approve & grant badge</button>';
+    m.el.querySelector('.modal').appendChild(foot);
+    foot.querySelector('#v-approve').onclick = async (e) => {
+      const ok = await confirmDialog({ title: 'Approve this verification?', message: `${v.user.fullName} will get a verified badge${v.professionalType === 'licensed' ? ' and can host medical missions' : ''}.`, confirmText: 'Approve' });
+      if (!ok) return;
+      setBusy(e.target, true, 'Approving…');
+      try { await api(`/admin/verifications/${vid}/approve`, { method: 'POST' }); toast('Verification approved.', 'success'); m.close(); refresh(); } catch (err) { setBusy(e.target, false); toast(err.message, 'error'); }
+    };
+    foot.querySelector('#v-reject').onclick = async (e) => {
+      const reason = await confirmDialog({ title: 'Reject verification?', message: 'The user will see your reason and can submit a new request.', confirmText: 'Reject', danger: true, input: { label: 'Reason', required: true, min: 5, multiline: true, max: 1000, placeholder: 'e.g. PRC ID photo is unreadable; please upload a clearer image.' } });
+      if (!reason) return;
+      setBusy(e.target, true, 'Rejecting…');
+      try { await api(`/admin/verifications/${vid}/reject`, { method: 'POST', body: { reason } }); toast('Verification rejected.', 'success'); m.close(); refresh(); } catch (err) { setBusy(e.target, false); toast(err.message, 'error'); }
+    };
+  }
+  const urls = [];
+  m.el.addEventListener('closed', () => urls.forEach((u) => URL.revokeObjectURL(u)));
+  body.querySelectorAll('[data-doc]').forEach((b) => b.addEventListener('click', async () => {
+    const view = body.querySelector('#doc-view');
+    view.innerHTML = loadingHtml('Loading document…');
+    try {
+      const { url, type } = await protectedFileUrl(`/admin/verifications/${vid}/documents/${b.dataset.doc}`);
+      urls.push(url);
+      view.innerHTML = type === 'application/pdf'
+        ? `<a class="btn btn-secondary" href="${url}" target="_blank" rel="noopener">Open PDF in new tab</a>`
+        : `<img class="receipt-img" src="${url}" alt="Verification document">`;
+    } catch (err) { view.innerHTML = alertBox('error', esc(err.message)); }
   }));
 }
 
-/* ═════════ Payments ═════════ */
-async function loadPayments() {
-  renderFilters([{ name: 'status', label: 'Status', type: 'select', options: [['all', 'All'], ['pending', 'Pending'], ['confirmed', 'Confirmed'], ['rejected', 'Rejected']] }]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/payments');
-  panel.innerHTML = items.length
-    ? `<p class="muted text-sm">Hosts confirm payments themselves. Use this to spot problems (e.g. many rejected payments or AI warnings).</p>
-      ${table(['Volunteer', 'Initiative', 'Amount', 'Submitted', 'Status', ''], items.map((p) => `<tr>
-        <td>${esc(p.user?.fullName)}</td>
-        <td><a href="/initiative.html?id=${esc(p.initiative?._id)}">${esc(p.initiative?.title)}</a></td>
-        <td>${peso(p.amount)}<div class="text-xs muted">${esc(meta.paymentProviders[p.provider] || p.provider)}</div></td>
-        <td class="text-sm">${esc(timeAgo(p.createdAt))}</td>
-        <td>${badge(p.status, { pending: 'amber', confirmed: 'green', rejected: 'red' }[p.status])}${p.aiAnalysis?.flags?.length ? `<div class="text-xs bad">⚠ ${p.aiAnalysis.flags.length} warning${p.aiAnalysis.flags.length > 1 ? 's' : ''}</div>` : ''}</td>
-        <td><button class="btn btn-ghost btn-sm" data-receipt="${esc(p._id)}">Receipt</button></td>
-      </tr>`))}`
-    : `<div class="card">${emptyState('No payments', '', '', 'peso')}</div>`;
-  $$('[data-receipt]').forEach((b) => b.addEventListener('click', () => openPrivateFile(`/api/payments/${b.dataset.receipt}/receipt`, 'Payment receipt')));
-}
-
-/* ═════════ Activity log ═════════ */
-async function loadActivity() {
-  renderFilters([{ name: 'action', label: 'Type of action', type: 'select', options: [['', 'All'], ['user.', 'Accounts'], ['initiative.', 'Initiatives'], ['registration.', 'Registrations'], ['attendance.', 'Attendance'], ['payment.', 'Payments'], ['verification.', 'Verification requests'], ['organization.', 'Organizations'], ['admin.', 'Admin actions'], ['ai.', 'AI assistant']] }]);
-  panel.innerHTML = loading();
-  const items = await list('/admin/activity');
-  panel.innerHTML = items.length
-    ? table(['When', 'Who', 'Action', 'Details'], items.map((a) => `<tr>
-        <td class="text-sm" style="white-space:nowrap">${esc(fmtDateTime(a.createdAt))}</td>
-        <td class="text-sm">${esc(a.actor?.fullName || 'System')}${a.actor?.role === 'admin' ? ` ${badge('admin', 'purple')}` : ''}</td>
-        <td><code class="text-sm">${esc(a.action)}</code></td>
-        <td class="text-xs muted">${esc(a.resourceType || '')}${a.metadata && Object.keys(a.metadata).length ? ` · ${esc(JSON.stringify(a.metadata).slice(0, 120))}` : ''}</td>
-      </tr>`))
-    : `<div class="card">${emptyState('No activity yet', '', '', 'history')}</div>`;
-}
-
-/* ═════════ Tabs ═════════ */
-const tabs = {
-  overview: { load: loadOverview },
-  verifications: { load: loadVerifications },
-  users: { load: loadUsers },
-  initiatives: { load: loadInitiatives },
-  organizations: { load: loadOrganizations },
-  payments: { load: loadPayments },
-  activity: { load: loadActivity },
-};
-
-function showTab(name) {
-  if (!tabs[name]) name = 'overview';
-  state.tab = name;
-  state.page = 1;
-  state.filters = {};
-  $$('#tabs .tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
-  history.replaceState(null, '', name === 'overview' ? location.pathname : `?tab=${name}`);
-  $('#pager').innerHTML = '';
-  Promise.resolve(tabs[name].load()).catch((err) => {
-    panel.innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;
+/* ─── Users ─── */
+function users() {
+  const sec = listSection({
+    filtersHtml: `<div class="field"><label for="uq">Search</label><input class="input" id="uq" name="q" type="search" placeholder="Name or email"></div>
+      <div class="field"><label for="us">Status</label><select class="select" id="us" name="status"><option value="">Any</option><option value="active">Active</option><option value="suspended">Suspended</option></select></div>
+      <div class="field"><label for="uv">Verification</label><select class="select" id="uv" name="verification"><option value="">Any</option><option value="verified">Verified</option><option value="pending">Pending</option><option value="rejected">Rejected</option><option value="not_submitted">Not submitted</option></select></div>
+      <div class="field"><label for="ur">Role</label><select class="select" id="ur" name="role"><option value="">Any</option><option value="user">User</option><option value="admin">Admin</option></select></div>`,
+    fetch: (q) => api('/admin/users', { query: q }),
+    emptyTitle: 'No users match',
+    renderItems: (items) => `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>User</th><th>Joined</th><th>Role</th><th>Status</th><th class="text-right">Actions</th></tr></thead><tbody>
+      ${items.map((u) => `<tr><td data-label="User">${person(u, { sub: esc(u.email) })}</td><td data-label="Joined" class="text-sm">${esc(fmtDate(u.createdAt))}</td>
+        <td data-label="Role"><span class="badge ${u.role === 'admin' ? 'badge-dark' : 'badge-outline'}">${esc(u.role)}</span></td>
+        <td data-label="Status"><span class="badge ${u.accountStatus === 'active' ? 'badge-green' : 'badge-red'}">${esc(u.accountStatus)}</span></td>
+        <td class="actions-cell"><div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-sm btn-secondary" data-user="${u._id}">Details</button>
+          ${u.role === 'user' ? `<button class="btn btn-sm ${u.accountStatus === 'active' ? 'btn-danger' : 'btn-success'}" data-toggle="${u._id}" data-status="${u.accountStatus}">${u.accountStatus === 'active' ? 'Suspend' : 'Reactivate'}</button>` : ''}</div></td></tr>`).join('')}
+    </tbody></table></div>`,
   });
+  sec.onBind((items, run) => {
+    panel.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
+      const u = items.find((x) => x._id === b.dataset.toggle);
+      const suspend = b.dataset.status === 'active';
+      const reason = await confirmDialog({
+        title: suspend ? `Suspend ${u.fullName}?` : `Reactivate ${u.fullName}?`,
+        message: suspend ? 'They will be logged out and unable to use the platform. Their records are preserved.' : 'They will be able to log in again.',
+        confirmText: suspend ? 'Suspend' : 'Reactivate', danger: suspend,
+        input: suspend ? { label: 'Reason (kept in the record)', required: true, min: 5, multiline: true } : undefined,
+      });
+      if (reason === false || (suspend && !reason)) return;
+      try { await api(`/admin/users/${u._id}/status`, { method: 'PATCH', body: { status: suspend ? 'suspended' : 'active', reason: suspend ? reason : undefined } }); toast('Account updated.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+    }));
+    panel.querySelectorAll('[data-user]').forEach((b) => b.addEventListener('click', () => userDetail(b.dataset.user, run)));
+  });
+  sec.run();
 }
-$$('#tabs .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
-async function refreshCount() {
+async function userDetail(uid, refresh) {
+  const m = openModal({ title: 'User details', size: 'modal-lg', body: loadingHtml() });
   try {
-    const { meta: m } = await api('/admin/verifications', { query: { status: 'pending', limit: 1 } });
-    $('#ver-count').textContent = m.total;
-    $('#ver-count').hidden = !m.total;
-  } catch {
-    /* not important */
-  }
+    const { data } = await api(`/admin/users/${uid}`);
+    const u = data.user;
+    m.el.querySelector('.modal-body').innerHTML = `<div class="stack">
+      ${person(u, { size: 'avatar', sub: esc(u.email) })}
+      <dl class="dl"><dt>Phone</dt><dd>${esc(u.phone || '—')}</dd><dt>City</dt><dd>${esc(u.city || '—')}</dd><dt>Joined</dt><dd>${esc(fmtDateTime(u.createdAt))}</dd><dt>Last login</dt><dd>${esc(u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—')}</dd>
+        <dt>Status</dt><dd>${esc(u.accountStatus)}${u.suspendedReason ? ` — ${esc(u.suspendedReason)}` : ''}</dd>
+        <dt>Verification</dt><dd>${esc(u.verification?.status || 'not_submitted')}${u.verification?.profession ? ` · ${esc(u.verification.profession)}` : ''} ${u.verification?.status === 'verified' ? '<button class="link-btn text-sm" id="revoke">Revoke</button>' : ''}</dd>
+        <dt>Hosted</dt><dd>${data.hosted}</dd><dt>Registrations</dt><dd>${Object.entries(data.registrations).map(([k, n]) => `${esc(k)}: ${n}`).join(' · ') || '0'}</dd></dl>
+      <div><strong class="text-sm">Recent activity</strong>${data.activity.length ? `<ul class="list text-sm">${data.activity.map((a) => `<li class="list-item" style="padding:8px 0"><span class="kbd">${esc(a.action)}</span><span class="grow"></span><span class="muted">${esc(fmtDateTime(a.createdAt))}</span></li>`).join('')}</ul>` : '<p class="muted text-sm">No activity recorded.</p>'}</div></div>`;
+    m.el.querySelector('#revoke')?.addEventListener('click', async () => {
+      const reason = await confirmDialog({ title: 'Revoke verified status?', message: 'The badge will be removed and the user notified.', confirmText: 'Revoke', danger: true, input: { label: 'Reason', required: true, min: 5 } });
+      if (!reason) return;
+      try { await api(`/admin/users/${uid}/revoke-verification`, { method: 'POST', body: { reason } }); toast('Verification revoked.', 'success'); m.close(); refresh(); } catch (err) { toast(err.message, 'error'); }
+    });
+  } catch (err) { m.el.querySelector('.modal-body').innerHTML = alertBox('error', esc(err.message)); }
 }
 
-refreshCount();
-showTab(state.tab);
+/* ─── Initiatives ─── */
+function initiatives() {
+  const sec = listSection({
+    filtersHtml: `<div class="field"><label for="iq">Search title</label><input class="input" id="iq" name="q" type="search"></div>
+      <div class="field"><label for="is">Status</label><select class="select" id="is" name="status"><option value="published">Published</option><option value="draft">Drafts</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></div>
+      <div class="field"><label for="ic">Category</label><select class="select" id="ic" name="category"><option value="">All</option>${Object.entries(meta.categories).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+      <div class="field"><label class="check" style="margin-top:28px"><input type="checkbox" name="includeDeleted" value="true"> Include deleted drafts</label></div>`,
+    fetch: (q) => api('/admin/initiatives', { query: q }),
+    emptyTitle: 'No initiatives match',
+    renderItems: (items) => `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>Initiative</th><th>Host</th><th>Schedule</th><th>Status</th><th>Slots</th><th class="text-right">Actions</th></tr></thead><tbody>
+      ${items.map((i) => `<tr><td data-label="Initiative"><a href="/initiative.html?id=${esc(i._id)}"><strong>${esc(i.title)}</strong></a><div class="text-xs muted">${esc(categoryLabel(i.category, meta))}</div></td>
+        <td data-label="Host">${person(i.host, { sub: esc(i.hostEmail || '') })}</td><td data-label="Schedule" class="text-sm">${esc(i.startAt ? fmtRange(i.startAt, i.endAt) : '—')}</td>
+        <td data-label="Status">${statusBadge(i.deletedAt ? 'deleted' : i.displayStatus)}</td><td data-label="Slots">${i.slotsTaken || 0}/${i.capacity || 0}</td>
+        <td class="actions-cell"><div class="row" style="gap:6px;justify-content:flex-end"><a class="btn btn-sm btn-secondary" href="/manage.html?id=${esc(i._id)}">Participants</a>
+          ${['open', 'full', 'closed', 'ongoing'].includes(i.displayStatus) ? `<button class="btn btn-sm btn-danger" data-mod="${i._id}">Cancel</button>` : ''}</div></td></tr>`).join('')}
+    </tbody></table></div>`,
+  });
+  sec.onBind((items, run) => {
+    panel.querySelectorAll('[data-mod]').forEach((b) => b.addEventListener('click', async () => {
+      const i = items.find((x) => x._id === b.dataset.mod);
+      const reason = await confirmDialog({ title: `Cancel “${i.title}”?`, message: 'Use this for content that violates platform rules. The host and all registered volunteers are notified; records are preserved.', confirmText: 'Cancel initiative', danger: true, input: { label: 'Moderation reason', required: true, min: 5, multiline: true } });
+      if (!reason) return;
+      try { await api(`/initiatives/${i._id}/cancel`, { method: 'POST', body: { reason } }); toast('Initiative cancelled.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+    }));
+  });
+  sec.run();
+}
+
+/* ─── Organizations ─── */
+function organizations() {
+  const sec = listSection({
+    filtersHtml: `<div class="field"><label for="oq">Search</label><input class="input" id="oq" name="q" type="search"></div>
+      <div class="field"><label for="os">Status</label><select class="select" id="os" name="status"><option value="all">All</option><option value="active">Active</option><option value="deactivated">Deactivated</option></select></div>`,
+    fetch: (q) => api('/admin/organizations', { query: q }),
+    emptyTitle: 'No organizations',
+    renderItems: (items) => `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>Organization</th><th>Created by</th><th>Members</th><th>Status</th><th class="text-right">Actions</th></tr></thead><tbody>
+      ${items.map((o) => `<tr><td data-label="Organization"><a href="/organization.html?id=${esc(o._id)}"><strong>${esc(o.name)}</strong></a><div class="text-xs muted">${esc(meta.organizationTypes[o.type] || '')}</div></td>
+        <td data-label="Created by" class="text-sm">${esc(o.createdBy?.fullName || '—')}<div class="muted">${esc(o.createdBy?.email || '')}</div></td><td data-label="Members">${o.memberCount}</td>
+        <td data-label="Status"><span class="badge ${o.status === 'active' ? 'badge-green' : 'badge-red'}">${esc(o.status)}</span> <span class="badge ${o.verificationStatus === 'verified' ? 'badge-blue' : 'badge-outline'}">${esc(o.verificationStatus)}</span></td>
+        <td class="actions-cell"><div class="row" style="gap:6px;justify-content:flex-end">
+          <button class="btn btn-sm btn-secondary" data-ver="${o._id}" data-v="${o.verificationStatus}">${o.verificationStatus === 'verified' ? 'Unverify' : 'Verify'}</button>
+          <button class="btn btn-sm ${o.status === 'active' ? 'btn-danger' : 'btn-success'}" data-st="${o._id}" data-s="${o.status}">${o.status === 'active' ? 'Deactivate' : 'Reactivate'}</button></div></td></tr>`).join('')}
+    </tbody></table></div>`,
+  });
+  sec.onBind((items, run) => {
+    panel.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', async () => {
+      const next = b.dataset.v === 'verified' ? 'unverified' : 'verified';
+      try { await api(`/admin/organizations/${b.dataset.ver}`, { method: 'PATCH', body: { verificationStatus: next } }); toast('Organization updated.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+    }));
+    panel.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', async () => {
+      const deactivate = b.dataset.s === 'active';
+      const reason = await confirmDialog({ title: deactivate ? 'Deactivate organization?' : 'Reactivate organization?', message: deactivate ? 'Members can no longer host under it. Its upcoming initiatives will be cancelled and their volunteers notified. Past initiatives remain in the record.' : 'Members will be able to host under it again.', confirmText: deactivate ? 'Deactivate' : 'Reactivate', danger: deactivate, input: deactivate ? { label: 'Reason', required: true, min: 5 } : undefined });
+      if (reason === false || (deactivate && !reason)) return;
+      try { const { data } = await api(`/admin/organizations/${b.dataset.st}`, { method: 'PATCH', body: { status: deactivate ? 'deactivated' : 'active', reason: deactivate ? reason : undefined } }); toast(data?.cancelledInitiatives ? `Organization updated. ${data.cancelledInitiatives} upcoming initiative(s) were cancelled.` : 'Organization updated.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+    }));
+  });
+  sec.run();
+}
+
+/* ─── Payments monitor ─── */
+function payments() {
+  listSection({
+    filtersHtml: `<div class="field"><label for="ps">Status</label><select class="select" id="ps" name="status"><option value="all">All</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="rejected">Rejected</option></select></div>`,
+    fetch: (q) => api('/admin/payments', { query: q }),
+    emptyTitle: 'No payments',
+    renderItems: (items) => `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>Initiative</th><th>Volunteer</th><th>Amount</th><th>Method</th><th>Status</th><th>Submitted</th></tr></thead><tbody>
+      ${items.map((p) => `<tr><td data-label="Initiative">${p.initiative ? `<a href="/initiative.html?id=${esc(p.initiative._id)}">${esc(p.initiative.title)}</a>` : '—'}</td><td data-label="Volunteer">${esc(p.user?.fullName || '—')}</td>
+        <td data-label="Amount">${peso(p.amount)}</td><td data-label="Method">${esc(meta.paymentProviders[p.provider] || p.provider)}</td>
+        <td data-label="Status"><span class="badge ${{ pending: 'badge-blue', confirmed: 'badge-green', rejected: 'badge-red' }[p.status]}">${esc(p.status)}</span></td>
+        <td data-label="Submitted" class="text-sm">${esc(fmtDateTime(p.createdAt))}</td></tr>`).join('')}
+    </tbody></table></div><p class="text-xs muted" style="padding:0 16px 12px">Hosts confirm payments for their own initiatives. Reference numbers and receipts are visible only to the host.</p>`,
+  }).run();
+}
+
+/* ─── Activity log ─── */
+function activity() {
+  listSection({
+    filtersHtml: `<div class="field"><label for="aa">Action</label><select class="select" id="aa" name="action"><option value="">All actions</option>
+      ${['user.', 'initiative.', 'registration.', 'payment.', 'attendance.', 'verification.', 'organization.', 'admin.'].map((a) => `<option value="${a}">${a.replace('.', '')}</option>`).join('')}</select></div>`,
+    fetch: (q) => api('/admin/activity', { query: q }),
+    emptyTitle: 'No activity',
+    renderItems: (items) => `<ul class="list">${items.map((a) => `<li class="list-item text-sm"><span class="kbd">${esc(a.action)}</span><span class="grow">${esc(a.actor?.fullName || 'System')}${a.actor?.role === 'admin' ? ' <span class="badge badge-dark">admin</span>' : ''}${a.resourceType ? ` <span class="muted">→ ${esc(a.resourceType)}</span>` : ''}</span><span class="muted nowrap" title="${esc(fmtDateTime(a.createdAt))}">${esc(relTime(a.createdAt))}</span></li>`).join('')}</ul>`,
+  }).run();
+}
+
+const sections = { overview, verifications, users, initiatives, organizations, payments, activity };
+const tabs = setupTabs($('#tabs'), (t) => { state.tab = t; history.replaceState(null, '', `?tab=${t}`); sections[t](); });
+tabs.select(state.tab);
+if (state.tab !== 'overview') api('/admin/stats').then(({ data }) => updateVerCount(data.pendingVerifications)).catch(() => {});

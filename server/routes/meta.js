@@ -13,7 +13,7 @@ router.get('/', (req, res) => {
     organizationTypes: ORG_TYPES,
     defaultCenter: DEFAULT_CENTER,
     uploads: { maxImageMB: UPLOAD.maxImageBytes / 1048576, maxDocMB: UPLOAD.maxDocBytes / 1048576 },
-    features: { ai: env.gemini.enabled, receiptAnalysis: env.gemini.enabled && env.gemini.receiptAnalysis, email: env.gmail.enabled },
+    features: { email: env.gmail.enabled },
   });
 });
 

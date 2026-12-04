@@ -53,8 +53,6 @@ tags:
   description: Group chat per initiative (polling, no websockets)
 - name: Files
   description: Public image uploads
-- name: AI
-  description: Optional Gemini planning assistant
 - name: Admin
   description: Platform administration (admins only)
 paths:
@@ -92,12 +90,6 @@ paths:
                         - connected
                         - unavailable
                         example: connected
-                      ai:
-                        type: string
-                        enum:
-                        - enabled
-                        - disabled
-                        example: enabled
                       email:
                         type: string
                         enum:
@@ -153,12 +145,6 @@ paths:
                       features:
                         type: object
                         properties:
-                          ai:
-                            type: boolean
-                            example: true
-                          receiptAnalysis:
-                            type: boolean
-                            example: false
                           email:
                             type: boolean
                             example: false
@@ -1789,8 +1775,7 @@ paths:
       summary: Submit payment proof
       description: 'For paid initiatives only. The registration must be `pending` or `approved`. One pending payment per registration
         at a time (409). **Each reference number can only be used once** (409), to stop reused receipts. The host confirms
-        or rejects it by hand. If AI receipt analysis is on, it runs in the background and only adds warnings for the host;
-        it never approves anything.
+        or rejects it by hand.
 
 
         **Who can use this:** The volunteer who owns the registration'
@@ -1958,9 +1943,6 @@ paths:
                       fee:
                         type: number
                         example: 150
-                      aiEnabled:
-                        type: boolean
-                        example: false
                       items:
                         type: array
                         items:
@@ -2889,106 +2871,6 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
-  /api/ai/status:
-    get:
-      tags:
-      - AI
-      operationId: getAiStatus
-      summary: Is the AI assistant on?
-      description: '**Who can use this:** Anyone'
-      security: []
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: object
-                    properties:
-                      enabled:
-                        type: boolean
-                        example: true
-                      receiptAnalysis:
-                        type: boolean
-                        example: false
-  /api/ai/plan:
-    post:
-      tags:
-      - AI
-      operationId: planInitiative
-      summary: Get AI suggestions for an initiative
-      description: 'Uses Google Gemini. Returns **editable suggestions only**; nothing is saved or published. Hourly limit
-        per user (429). Returns 503 if AI is off or fails; the form still works without it.
-
-
-        **Who can use this:** Any logged-in user'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                category:
-                  type: string
-                  example: medical_mission
-                goal:
-                  type: string
-                  example: Free blood pressure checks for seniors in Carmen
-                  minLength: 10
-                  maxLength: 1000
-                title:
-                  type: string
-                audience:
-                  type: string
-                location:
-                  type: string
-                expectedVolunteers:
-                  type: integer
-                  example: 15
-                  minimum: 1
-                  maximum: 10000
-                duration:
-                  type: string
-                  example: half day
-                notes:
-                  type: string
-              required:
-              - category
-              - goal
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                    example: true
-                  data:
-                    type: object
-                    properties:
-                      suggestions:
-                        type: object
-                      notice:
-                        type: string
-                        example: AI-generated suggestions. Review and edit before using them.
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '429':
-          $ref: '#/components/responses/TooManyRequests'
-        '503':
-          $ref: '#/components/responses/Unavailable'
   /api/admin/stats:
     get:
       tags:
@@ -4631,23 +4513,6 @@ components:
           format: date-time
           example: '2026-12-12T07:00:00+08:00'
           nullable: true
-        aiAnalysis:
-          type: object
-          properties:
-            status:
-              type: string
-              enum:
-              - not_run
-              - pending
-              - done
-              - failed
-              example: not_run
-            flags:
-              type: array
-              items:
-                type: string
-                example: Amount on receipt differs from the fee
-          description: Advisory only, host/admin views
         createdAt: *id002
     OrganizationInput:
       type: object
@@ -4898,7 +4763,7 @@ components:
             error:
               message: You are sending messages too quickly. Please wait a moment.
     Unavailable:
-      description: An optional service (AI) or the database is not available
+      description: The database is not available
       content:
         application/json:
           schema:
@@ -4906,6 +4771,6 @@ components:
           example:
             success: false
             error:
-              message: The AI assistant is not available right now.
+              message: The database is not available right now. Please try again in a moment.
 security:
 - bearerAuth: []

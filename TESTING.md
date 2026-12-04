@@ -25,14 +25,13 @@ Run `npm run check` to syntax-check every JS file. Then go through these workflo
 3. [ ] End before start → error. Latitude 200 → error. Capacity 0 → error.
 4. [ ] Category "Medical Mission" with an unverified account → publish is blocked with a verification message.
 5. [ ] Map: click to drop a pin, drag it, type coordinates manually.
-6. [ ] AI assistant (with key) → suggestions appear. "Use this" fills the fields, and nothing is published automatically.
-7. [ ] Publish → appears on Explore.
-8. [ ] Manage → approve one applicant and decline another (with a reason). The volunteers get notifications.
-9. [ ] Payments tab → view receipt, confirm one, reject one (a reason is required). The rejected volunteer can resubmit.
-10. [ ] Edit the start time of a published initiative → registered volunteers get an "Important update" notification.
-11. [ ] After the start time: Attendance tab → mark Attended/Absent, then correct one (asks for confirmation and records who and when).
-12. [ ] Announcements → send. Volunteers see it on the initiative page and in notifications.
-13. [ ] Cancel an initiative → volunteers are notified. Registrations show "cancelled" in history, and payments are unchanged.
+6. [ ] Publish → appears on Explore.
+7. [ ] Manage → approve one applicant and decline another (with a reason). The volunteers get notifications.
+8. [ ] Payments tab → view receipt, confirm one, reject one (a reason is required). The rejected volunteer can resubmit.
+9. [ ] Edit the start time of a published initiative → registered volunteers get an "Important update" notification.
+10. [ ] After the start time: Attendance tab → mark Attended/Absent, then correct one (asks for confirmation and records who and when).
+11. [ ] Announcements → send. Volunteers see it on the initiative page and in notifications.
+12. [ ] Cancel an initiative → volunteers are notified. Registrations show "cancelled" in history, and payments are unchanged.
 
 ## Administrator workflow
 1. [ ] Log in as admin → redirected to `/admin.html`. A regular user opening `/admin.html` is redirected, and `/api/admin/stats` returns 403.
@@ -54,7 +53,6 @@ Run `npm run check` to syntax-check every JS file. Then go through these workflo
 - [ ] Wait for the JWT to expire (set `JWT_EXPIRES_IN=1m`) → the next action redirects to login with "session expired".
 
 ## Resilience
-- [ ] **Gemini:** set an invalid `GEMINI_API_KEY` → the AI modal shows a friendly error and the form data is intact.
 - [ ] **Email:** set an invalid `GMAIL_REFRESH_TOKEN` → registrations still succeed, in-app notifications appear, and the server logs "Gmail delivery failed" without the address.
 - [ ] **Map tiles:** block `tile.openstreetmap.org` in DevTools → a notice appears and you can still create an initiative with a typed address.
 - [ ] **Network:** DevTools → Offline while filling the create form → offline banner appears. Reload → the draft is restored. Submit after reconnecting → exactly one initiative is created.

@@ -1,273 +1,287 @@
-// Manage an initiative (manage.html?id=...): participants, payments, attendance, announcements
-import { api, session } from '/js/api.js';
+import { api, getMeta, protectedFileUrl } from '../api.js';
+import { initPage } from '../layout.js';
 import {
-  initPage, esc, icon, avatar, verifiedTick, loading, emptyState, toast, withLoading, notice,
-  fmtRange, fmtDate, fmtDateTime, timeAgo, peso, statusBadge, regBadge, payBadge, param, $, $$,
-} from '/js/ui.js';
-import { openModal } from '/js/cards.js';
+  $, esc, icon, withState, emptyHtml, statusBadge, regBadge, payBadge, fmtRange, fmtDateTime, peso, person, alertBox,
+  confirmDialog, openModal, toast, setBusy, setupTabs, params, renderPagination, showErrors, clearErrors, loadingHtml, relTime, persistForm,
+} from '../ui.js';
 
-await initPage({ active: 'host', requireAuth: true });
-const id = param('id');
-let info = null; // initiative summary from the participants endpoint
-let initiative = null; // full initiative (for announcements, status)
-const state = { filter: 'all', tab: 'participants' };
+await initPage({ auth: 'required' });
+const meta = await getMeta();
+const id = params().get('id');
+const state = { tab: params().get('tab') || 'participants', filter: 'all', payFilter: 'pending', page: 1, init: null, rows: [] };
 
-const reasonField = (label, required = false) =>
-  `<div class="field"><label for="m-reason">${esc(label)}${required ? ' <span class="req">*</span>' : ''}</label><textarea class="textarea" id="m-reason" name="reason" rows="3" maxlength="500" ${required ? 'required' : ''}></textarea></div>`;
+if (!id) { $('#summary').innerHTML = alertBox('error', 'No initiative specified.'); throw new Error('no id'); }
 
-/* ───────── Top summary ───────── */
-async function loadSummary() {
-  ({ data: initiative } = await api(`/initiatives/${encodeURIComponent(id)}`));
-  if (!initiative.viewer?.isHost && !initiative.viewer?.isAdmin) throw Object.assign(new Error('Only the host of this initiative can manage it.'), { status: 403 });
-  const i = initiative;
-  const canCancel = i.status === 'published' && i.displayStatus !== 'completed';
-  $('#summary').innerHTML = `<div class="page-header">
-      <div><div class="row mb-2">${statusBadge(i.displayStatus)}${i.payment?.isPaid ? `<span class="badge badge-coral">${peso(i.payment.fee)} fee</span>` : ''}</div>
-        <h1>${esc(i.title)}</h1><p>${esc(fmtRange(i.startAt, i.endAt))} · ${i.slotsTaken || 0} of ${i.capacity || 0} slots taken</p></div>
-      <div class="row">
-        <a class="btn btn-secondary btn-sm" href="/initiative.html?id=${esc(i._id)}">View page</a>
-        ${['cancelled', 'completed'].includes(i.displayStatus) ? '' : `<a class="btn btn-secondary btn-sm" href="/initiative-form.html?id=${esc(i._id)}">Edit</a>`}
-        ${canCancel ? '<button class="btn btn-danger btn-sm" id="cancel-init">Cancel initiative</button>' : ''}
-      </div>
+/* ─── Summary header ─── */
+function renderSummary(init, counts) {
+  state.init = init;
+  const approved = (counts.approved || 0) + (counts.attended || 0) + (counts.absent || 0);
+  $('#summary').innerHTML = `
+    <div class="page-header">
+      <div><div class="row mb-1">${statusBadge(init.displayStatus)}${init.isPaid ? `<span class="badge badge-orange">${peso(init.fee)}</span>` : '<span class="badge badge-green">Free</span>'}</div>
+        <h1>${esc(init.title)}</h1><p>${esc(fmtRange(init.startAt, init.endAt))}</p></div>
+      <div class="row no-print"><a class="btn btn-secondary" href="/initiative.html?id=${esc(init._id)}">View page</a>${!['cancelled', 'completed'].includes(init.displayStatus) ? `<a class="btn btn-secondary" href="/initiative-form.html?id=${esc(init._id)}">Edit</a>` : ''}</div>
     </div>
-    ${i.status === 'cancelled' ? `<div class="notice notice-error">Cancelled${i.cancellationReason ? `: ${esc(i.cancellationReason)}` : ''}. Registration history is kept below.</div>` : ''}
-    <div id="page-notice"></div>`;
-  $('#tab-payments').hidden = !i.payment?.isPaid;
-
-  $('#cancel-init')?.addEventListener('click', async () => {
-    const ok = await openModal({
-      title: 'Cancel this initiative?',
-      intro: 'Every registered volunteer will be notified. Registrations are kept as history. Volunteers who already paid are told to coordinate refunds with you. <strong>This can\'t be undone.</strong>',
-      fields: reasonField('Reason (shown to volunteers)'),
-      submitLabel: 'Cancel initiative',
-      danger: true,
-      onSubmit: (v) => api(`/initiatives/${i._id}/cancel`, { method: 'POST', body: { reason: v.reason } }),
-    });
-    if (ok) {
-      toast('Initiative cancelled. Volunteers were notified.');
-      refresh();
-    }
-  });
+    <div class="grid grid-4 mb-3">
+      <div class="card stat accent"><div class="stat-label">Slots</div><div class="stat-value">${init.slotsTaken}/${init.capacity}</div><div class="stat-hint">${init.slotsAvailable} available</div></div>
+      <div class="card stat accent"><div class="stat-label">Pending</div><div class="stat-value">${counts.pending || 0}</div><div class="stat-hint">${init.requiresApproval ? 'awaiting your review' : 'auto-approved initiative'}</div></div>
+      <div class="card stat accent"><div class="stat-label">Approved</div><div class="stat-value">${approved}</div><div class="stat-hint">${counts.declined || 0} declined · ${counts.cancelled || 0} cancelled</div></div>
+      <div class="card stat accent"><div class="stat-label">Attendance</div><div class="stat-value">${counts.attended || 0}</div><div class="stat-hint">${counts.absent || 0} absent</div></div>
+    </div>`;
+  $('#tab-payments').hidden = !init.isPaid;
 }
 
-/* ───────── Participants tab ───────── */
-function personCell(r) {
-  const u = r.user;
-  return `<div class="row" style="flex-wrap:nowrap">${avatar(u, 'sm')}<div style="min-width:0">
-    <a href="/user.html?id=${esc(u._id)}"><strong>${esc(u.fullName)}</strong></a> ${verifiedTick(u)}
-    <div class="text-xs muted">${esc(u.email || '')}${u.phone ? ` · ${esc(u.phone)}` : ''}</div>
-    ${u.verified && u.profession ? `<div class="text-xs muted">${esc(u.profession)}</div>` : ''}</div></div>`;
-}
+/* ─── Participants ─── */
+const FILTERS = [['all', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['declined', 'Declined'], ['cancelled', 'Cancelled'], ['attended', 'Attended'], ['absent', 'Absent']];
 
 async function loadParticipants() {
   const panel = $('#panel-participants');
-  panel.innerHTML = loading();
-  const { data } = await api(`/initiatives/${id}/participants`, { query: { status: state.filter, limit: 200 } });
-  info = data.initiative;
-  const c = data.counts;
-  const chip = (key, label) => `<button type="button" class="chip ${state.filter === key ? 'active' : ''}" data-filter="${key}">${label}${key === 'all' ? '' : ` (${c[key] || 0})`}</button>`;
-
-  panel.innerHTML = `<div class="chips mb-3">${chip('all', 'All')}${chip('pending', 'To review')}${chip('approved', 'Approved')}${chip('declined', 'Declined')}${chip('cancelled', 'Cancelled')}</div>
-    ${data.items.length ? `<div class="card table-wrap"><table class="table">
-      <thead><tr><th>Volunteer</th><th>Message</th><th>Registered</th><th>Status</th><th></th></tr></thead>
-      <tbody>${data.items.map((r) => `<tr>
-        <td>${personCell(r)}</td>
-        <td class="text-sm" style="max-width:240px">${r.note ? esc(r.note) : '<span class="muted">–</span>'}${r.declineReason ? `<div class="text-xs bad">Declined: ${esc(r.declineReason)}</div>` : ''}${r.cancellationReason ? `<div class="text-xs muted">Cancelled: ${esc(r.cancellationReason)}</div>` : ''}</td>
-        <td class="text-sm">${esc(fmtDate(r.createdAt))}</td>
-        <td><div class="stack-sm" style="align-items:flex-start">${regBadge(r.status)}${info.isPaid ? payBadge(r.paymentStatus) : ''}</div></td>
-        <td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          ${r.status === 'pending' ? `<button class="btn btn-teal btn-sm" data-approve="${esc(r._id)}">Approve</button>` : ''}
-          ${['pending', 'approved'].includes(r.status) && !['cancelled', 'completed'].includes(info.displayStatus) ? `<button class="btn btn-danger btn-sm" data-decline="${esc(r._id)}" data-name="${esc(r.user.fullName)}">${r.status === 'pending' ? 'Decline' : 'Remove'}</button>` : ''}
-        </div></td>
-      </tr>`).join('')}</tbody></table></div>`
-      : `<div class="card">${emptyState(state.filter === 'all' ? 'No volunteers yet' : 'No one here', state.filter === 'all' ? 'Share your initiative page so people can join.' : '', '', 'users')}</div>`}`;
-
-  $$('[data-filter]', panel).forEach((b) => b.addEventListener('click', () => {
-    state.filter = b.dataset.filter;
-    loadParticipants();
-  }));
-  $$('[data-approve]', panel).forEach((b) => b.addEventListener('click', () => withLoading(b, async () => {
-    try {
-      await api(`/registrations/${b.dataset.approve}/approve`, { method: 'POST' });
-      toast('Volunteer approved');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  })));
-  $$('[data-decline]', panel).forEach((b) => b.addEventListener('click', async () => {
-    const ok = await openModal({
-      title: `Decline ${b.dataset.name}?`,
-      intro: 'Their slot will open up again. They will be notified.',
-      fields: reasonField('Reason (optional, shared with the volunteer)'),
-      submitLabel: 'Decline',
-      danger: true,
-      onSubmit: (v) => api(`/registrations/${b.dataset.decline}/decline`, { method: 'POST', body: { reason: v.reason } }),
-    });
-    if (ok) {
-      toast('Volunteer declined');
-      refresh();
-    }
-  }));
+  if (!panel.querySelector('#p-body')) {
+    panel.innerHTML = `<div class="card"><div class="card-header">
+      <div class="row" role="group" aria-label="Filter by status">${FILTERS.map(([k, l]) => `<button class="btn btn-sm ${k === state.filter ? 'btn-primary' : 'btn-secondary'}" data-filter="${k}">${l}</button>`).join('')}</div>
+      <button class="btn btn-sm btn-ghost" id="csv-btn">${icon('file')} Export CSV</button></div><div id="p-body"></div></div><div id="p-pager"></div>`;
+    panel.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+      state.filter = b.dataset.filter; state.page = 1;
+      panel.querySelectorAll('[data-filter]').forEach((x) => { x.className = `btn btn-sm ${x === b ? 'btn-primary' : 'btn-secondary'}`; });
+      loadParticipants();
+    }));
+    $('#csv-btn').onclick = exportCsv;
+  }
+  const body = $('#p-body');
+  const res = await withState(body, () => api(`/initiatives/${id}/participants`, { query: { status: state.filter, page: state.page, limit: 50 } }), { onRetry: loadParticipants });
+  if (!res) return;
+  const { data, meta: m } = res;
+  renderSummary(data.initiative, data.counts);
+  state.rows = data.items;
+  if (!data.items.length) {
+    body.innerHTML = emptyHtml({ icon: 'users', title: state.filter === 'all' ? 'No registrations yet' : `No ${state.filter} registrations`, text: state.filter === 'all' ? 'Share your initiative page so volunteers can find it.' : '' });
+    $('#p-pager').innerHTML = '';
+    return;
+  }
+  body.innerHTML = `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>Volunteer</th><th>Contact</th><th>Registered</th><th>Status</th>${data.initiative.isPaid ? '<th>Payment</th>' : ''}<th class="text-right">Actions</th></tr></thead><tbody>
+    ${data.items.map((r) => `<tr>
+      <td data-label="Volunteer">${person(r.user, { sub: r.user.skills?.slice(0, 3).map(esc).join(', ') })}</td>
+      <td data-label="Contact" class="text-sm"><a href="mailto:${esc(r.user.email)}">${esc(r.user.email)}</a>${r.user.phone ? `<div class="muted">${esc(r.user.phone)}</div>` : ''}</td>
+      <td data-label="Registered" class="text-sm nowrap">${esc(relTime(r.createdAt))}</td>
+      <td data-label="Status">${regBadge(r.status)}</td>
+      ${data.initiative.isPaid ? `<td data-label="Payment">${payBadge(r.paymentStatus)}</td>` : ''}
+      <td class="actions-cell"><div class="row" style="gap:6px;justify-content:flex-end">
+        ${r.status === 'pending' ? `<button class="btn btn-sm btn-success" data-approve="${r._id}">Approve</button><button class="btn btn-sm btn-danger" data-decline="${r._id}">Decline</button>` : ''}
+        <button class="btn btn-sm btn-ghost" data-view="${r._id}">Details</button>
+      </div></td></tr>`).join('')}
+  </tbody></table></div>`;
+  body.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => decide(b, 'approve')));
+  body.querySelectorAll('[data-decline]').forEach((b) => b.addEventListener('click', () => decide(b, 'decline')));
+  body.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => viewRegistration(state.rows.find((r) => r._id === b.dataset.view))));
+  renderPagination($('#p-pager'), m, (p) => { state.page = p; loadParticipants(); });
 }
 
-/* ───────── Payments tab ───────── */
-async function openReceipt(paymentId) {
-  // The receipt is private, so we fetch it with the login token and open it as a blob
+async function decide(btn, action) {
+  const r = state.rows.find((x) => x._id === (btn.dataset.approve || btn.dataset.decline));
+  let body = {};
+  if (action === 'decline') {
+    const reason = await confirmDialog({ title: `Decline ${r.user.fullName}?`, message: 'Their slot will be released and they will be notified.', confirmText: 'Decline', danger: true, input: { label: 'Reason (optional, shared with the volunteer)', multiline: true, max: 500 } });
+    if (reason === false) return;
+    body = { reason };
+  }
+  setBusy(btn, true, '');
   try {
-    const res = await fetch(`/api/payments/${paymentId}/receipt`, { headers: { Authorization: `Bearer ${session.token}` } });
-    if (!res.ok) throw new Error('Could not open the receipt');
-    const url = URL.createObjectURL(await res.blob());
-    await openModal({ title: 'Payment receipt', fields: `<img src="${url}" alt="Receipt" style="max-height:60vh;margin:0 auto;border-radius:10px">`, submitLabel: 'Done' });
-    URL.revokeObjectURL(url);
+    await api(`/registrations/${r._id}/${action}`, { method: 'POST', body });
+    toast(action === 'approve' ? `${r.user.fullName} approved.` : `${r.user.fullName} declined.`, 'success');
+    loadParticipants();
   } catch (err) {
+    setBusy(btn, false);
     toast(err.message, 'error');
   }
 }
 
+function viewRegistration(r) {
+  openModal({
+    title: r.user.fullName,
+    body: `<div class="stack">
+      ${person(r.user, { size: 'avatar', sub: esc(r.user.city || '') })}
+      <dl class="dl">
+        <dt>Email</dt><dd><a href="mailto:${esc(r.user.email)}">${esc(r.user.email)}</a></dd>
+        <dt>Phone</dt><dd>${esc(r.user.phone || '—')}</dd>
+        <dt>Status</dt><dd>${regBadge(r.status)}</dd>
+        ${state.init.isPaid ? `<dt>Payment</dt><dd>${payBadge(r.paymentStatus)}</dd>` : ''}
+        <dt>Registered</dt><dd>${esc(fmtDateTime(r.createdAt))}</dd>
+        ${r.decidedAt ? `<dt>Decided</dt><dd>${esc(fmtDateTime(r.decidedAt))}</dd>` : ''}
+        ${r.declineReason ? `<dt>Decline reason</dt><dd>${esc(r.declineReason)}</dd>` : ''}
+        ${r.cancelledAt ? `<dt>Cancelled</dt><dd>${esc(fmtDateTime(r.cancelledAt))}${r.cancellationReason ? ` — ${esc(r.cancellationReason)}` : ''}</dd>` : ''}
+        ${r.attendance ? `<dt>Attendance by</dt><dd>${esc(r.attendance.markedBy || '—')} · ${esc(fmtDateTime(r.attendance.markedAt))}</dd>` : ''}
+      </dl>
+      ${r.user.skills?.length ? `<div><strong class="text-sm">Skills</strong><div class="chip-list mt-1">${r.user.skills.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div></div>` : ''}
+      ${r.note ? `<div><strong class="text-sm">Message from volunteer</strong><p class="pre-line text-sm mb-0">${esc(r.note)}</p></div>` : ''}
+      <a class="btn btn-secondary btn-sm" href="/user.html?id=${esc(r.user._id)}" target="_blank" rel="noopener">View public profile</a>
+    </div>`,
+  });
+}
+
+function exportCsv() {
+  if (!state.rows.length) return toast('Nothing to export.', 'warning');
+  const cell = (v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@]/.test(s)) s = `'${s}`; // prevent spreadsheet formula injection
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const head = ['Name', 'Email', 'Phone', 'Status', 'Payment', 'Registered', 'Skills', 'Note'];
+  const rows = state.rows.map((r) => [r.user.fullName, r.user.email, r.user.phone, r.status, r.paymentStatus, fmtDateTime(r.createdAt), (r.user.skills || []).join('; '), r.note]);
+  const csv = [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  a.download = `${(state.init?.title || 'participants').replace(/[^\w\- ]+/g, '').slice(0, 60)} - ${state.filter}.csv`;
+  a.click();
+  toast('Exported this page of participants. Handle personal data responsibly.', 'info');
+}
+
+/* ─── Payments ─── */
 async function loadPayments() {
   const panel = $('#panel-payments');
-  panel.innerHTML = loading();
-  const { data } = await api(`/payments/initiative/${id}`, { query: { limit: 100 } });
-  panel.innerHTML = data.items.length
-    ? `<p class="muted text-sm">Check each receipt against your GCash or bank app before confirming. Fee: <strong>${peso(data.fee)}</strong>.</p>
-      <div class="card table-wrap"><table class="table">
-      <thead><tr><th>Volunteer</th><th>Amount</th><th>Reference</th><th>Submitted</th><th>Status</th><th></th></tr></thead>
-      <tbody>${data.items.map((p) => `<tr>
-        <td><strong>${esc(p.user?.fullName)}</strong><div class="text-xs muted">${esc(p.user?.email || '')}</div></td>
-        <td><strong class="${Number(p.amount) !== Number(data.fee) ? 'bad' : ''}">${peso(p.amount)}</strong><div class="text-xs muted">${esc(p.provider)}</div></td>
-        <td class="text-sm">${esc(p.referenceNumber)}${p.aiAnalysis?.flags?.length ? `<div class="text-xs bad">⚠ ${p.aiAnalysis.flags.map(esc).join('<br>⚠ ')}</div>` : ''}</td>
-        <td class="text-sm">${esc(timeAgo(p.createdAt))}${p.paidAt ? `<div class="text-xs muted">Paid ${esc(fmtDate(p.paidAt))}</div>` : ''}</td>
-        <td>${payBadge(p.status === 'pending' ? 'pending' : p.status)}${p.rejectionReason ? `<div class="text-xs muted">${esc(p.rejectionReason)}</div>` : ''}${p.reviewedBy ? `<div class="text-xs muted">by ${esc(p.reviewedBy.fullName)}</div>` : ''}</td>
-        <td><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          <button class="btn btn-ghost btn-sm" data-receipt="${esc(p._id)}">Receipt</button>
-          ${p.status === 'pending' ? `<button class="btn btn-teal btn-sm" data-confirm="${esc(p._id)}">Confirm</button><button class="btn btn-danger btn-sm" data-reject="${esc(p._id)}">Reject</button>` : ''}
-        </div></td>
-      </tr>`).join('')}</tbody></table></div>`
-    : `<div class="card">${emptyState('No payments yet', 'When volunteers submit proof of payment, it shows up here.', '', 'peso')}</div>`;
-
-  $$('[data-receipt]', panel).forEach((b) => b.addEventListener('click', () => openReceipt(b.dataset.receipt)));
-  $$('[data-confirm]', panel).forEach((b) => b.addEventListener('click', () => withLoading(b, async () => {
-    try {
-      await api(`/payments/${b.dataset.confirm}/confirm`, { method: 'POST' });
-      toast('Payment confirmed');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
-  })));
-  $$('[data-reject]', panel).forEach((b) => b.addEventListener('click', async () => {
-    const ok = await openModal({
-      title: 'Reject this payment?',
-      intro: 'The volunteer will be asked to submit a new proof of payment.',
-      fields: reasonField('Reason', true),
-      submitLabel: 'Reject payment',
-      danger: true,
-      onSubmit: (v) => api(`/payments/${b.dataset.reject}/reject`, { method: 'POST', body: { reason: v.reason } }),
-    });
-    if (ok) {
-      toast('Payment rejected');
-      refresh();
-    }
+  panel.innerHTML = `<div class="card"><div class="card-header"><div class="row" role="group" aria-label="Filter payments">
+    ${[['pending', 'To review'], ['confirmed', 'Confirmed'], ['rejected', 'Rejected'], ['all', 'All']].map(([k, l]) => `<button class="btn btn-sm ${k === state.payFilter ? 'btn-primary' : 'btn-secondary'}" data-pf="${k}">${l}</button>`).join('')}
+    </div></div><div id="pay-body"></div></div>
+    <p class="text-xs muted mt-1">Payments are never confirmed automatically. Check each receipt against your GCash / bank records before confirming.</p>`;
+  panel.querySelectorAll('[data-pf]').forEach((b) => b.addEventListener('click', () => { state.payFilter = b.dataset.pf; loadPayments(); }));
+  const body = $('#pay-body');
+  const res = await withState(body, () => api(`/payments/initiative/${id}`, { query: { status: state.payFilter } }), { onRetry: loadPayments });
+  if (!res) return;
+  const { items, fee } = res.data;
+  if (!items.length) { body.innerHTML = emptyHtml({ icon: 'wallet', title: state.payFilter === 'pending' ? 'No payments to review' : 'No payments here' }); return; }
+  body.innerHTML = `<ul class="list">${items.map((p) => {
+    return `<li class="list-item" style="align-items:flex-start;flex-wrap:wrap">
+      <div class="grow" style="min-width:240px">
+        ${person(p.user, { sub: `Submitted ${esc(relTime(p.createdAt))}` })}
+        <dl class="dl mt-2 text-sm">
+          <dt>Amount</dt><dd><strong>${peso(p.amount)}</strong>${Number(p.amount) !== Number(fee) ? ' <span class="badge badge-orange">differs from fee</span>' : ''}</dd>
+          <dt>Method</dt><dd>${esc(meta.paymentProviders[p.provider] || p.provider)}</dd>
+          <dt>Reference</dt><dd><span class="kbd">${esc(p.referenceNumber)}</span></dd>
+          ${p.paidAt ? `<dt>Paid on</dt><dd>${esc(fmtDateTime(p.paidAt))}</dd>` : ''}
+          ${p.status !== 'pending' ? `<dt>Reviewed</dt><dd>${esc(p.reviewedBy?.fullName || '')} · ${esc(fmtDateTime(p.reviewedAt))}</dd>` : ''}
+          ${p.rejectionReason ? `<dt>Reason</dt><dd>${esc(p.rejectionReason)}</dd>` : ''}
+        </dl>
+      </div>
+      <div class="stack-sm" style="min-width:180px">
+        <span class="badge ${{ pending: 'badge-blue', confirmed: 'badge-green', rejected: 'badge-red' }[p.status]}">${esc(p.status)}</span>
+        <button class="btn btn-sm btn-secondary btn-block" data-receipt="${p._id}">${icon('eye')} View receipt</button>
+        ${p.status === 'pending' ? `<button class="btn btn-sm btn-success btn-block" data-confirm="${p._id}">Confirm payment</button><button class="btn btn-sm btn-danger btn-block" data-reject="${p._id}">Reject</button>` : ''}
+      </div></li>`;
+  }).join('')}</ul>`;
+  const find = (pid) => items.find((p) => p._id === pid);
+  body.querySelectorAll('[data-receipt]').forEach((b) => b.addEventListener('click', () => showReceipt(find(b.dataset.receipt))));
+  body.querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.confirm);
+    const ok = await confirmDialog({ title: 'Confirm this payment?', message: `Only confirm if you have verified that ${peso(p.amount)} with reference ${p.referenceNumber} was received in your account.`, confirmText: 'Yes, I received it' });
+    if (!ok) return;
+    setBusy(b, true, 'Confirming…');
+    try { await api(`/payments/${p._id}/confirm`, { method: 'POST' }); toast('Payment confirmed. The volunteer was notified.', 'success'); loadPayments(); loadParticipants(); } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+  }));
+  body.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', async () => {
+    const p = find(b.dataset.reject);
+    const reason = await confirmDialog({ title: 'Reject this payment?', message: 'The volunteer will be asked to submit a new payment proof.', confirmText: 'Reject payment', danger: true, input: { label: 'Reason (shared with the volunteer)', required: true, min: 3, multiline: true } });
+    if (!reason) return;
+    setBusy(b, true, 'Rejecting…');
+    try { await api(`/payments/${p._id}/reject`, { method: 'POST', body: { reason } }); toast('Payment rejected. The volunteer was notified.', 'success'); loadPayments(); loadParticipants(); } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
   }));
 }
 
-/* ───────── Attendance tab ───────── */
+async function showReceipt(p) {
+  const m = openModal({ title: `Receipt — ${p.user?.fullName || ''}`, size: 'modal-lg', body: loadingHtml('Loading receipt…') });
+  try {
+    const { url } = await protectedFileUrl(`/payments/${p._id}/receipt`);
+    m.el.querySelector('.modal-body').innerHTML = `<img class="receipt-img" src="${url}" alt="Payment receipt"><p class="text-xs muted mt-1 mb-0">Submitted reference: <span class="kbd">${esc(p.referenceNumber)}</span> · Amount ${peso(p.amount)}</p>`;
+    m.el.addEventListener('closed', () => URL.revokeObjectURL(url));
+  } catch (err) {
+    m.el.querySelector('.modal-body').innerHTML = alertBox('error', esc(err.message));
+  }
+}
+
+/* ─── Attendance ─── */
 async function loadAttendance() {
   const panel = $('#panel-attendance');
-  panel.innerHTML = loading();
-  const { data } = await api(`/initiatives/${id}/participants`, { query: { status: 'roster', limit: 200 } });
-  const started = new Date(info?.startAt || initiative.startAt) <= new Date();
-  const canMark = started && initiative.status === 'published';
-  const counts = data.counts;
-  const why = initiative.status !== 'published' ? 'Attendance can only be recorded for active initiatives.' : 'You can mark attendance once the initiative starts. Until then, use this as your printable roster.';
-
-  panel.innerHTML = `<div class="row-between mb-3">
-      <div class="row"><span class="badge badge-blue">${counts.attended || 0} attended</span><span class="badge badge-red">${counts.absent || 0} absent</span><span class="badge badge-gray">${counts.approved || 0} not marked</span></div>
-      <button class="btn btn-secondary btn-sm no-print" id="print-btn">Print roster</button>
-    </div>
-    ${canMark ? '' : `<div class="notice notice-info no-print">${esc(why)}</div>`}
-    ${data.items.length ? `<div class="card table-wrap"><table class="table">
-      <thead><tr><th>#</th><th>Volunteer</th><th>Status</th><th class="no-print"></th></tr></thead>
-      <tbody>${data.items.map((r, n) => `<tr>
-        <td class="muted">${n + 1}</td>
-        <td>${personCell(r)}</td>
-        <td>${regBadge(r.status)}${r.attendance ? `<div class="text-xs muted">${esc(fmtDateTime(r.attendance.markedAt))}</div>` : ''}</td>
-        <td class="no-print"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">
-          <button class="btn btn-sm ${r.status === 'attended' ? 'btn-teal' : 'btn-secondary'}" data-mark="attended" data-id="${esc(r._id)}" ${canMark ? '' : 'disabled'}>${icon('check', 14)} Attended</button>
-          <button class="btn btn-sm ${r.status === 'absent' ? 'btn-danger' : 'btn-ghost'}" data-mark="absent" data-id="${esc(r._id)}" ${canMark ? '' : 'disabled'}>Absent</button>
-        </div></td>
-      </tr>`).join('')}</tbody></table></div>`
-      : `<div class="card">${emptyState('No approved volunteers yet', 'Approve volunteers in the Participants tab first.', '', 'users')}</div>`}`;
-
-  $('#print-btn').addEventListener('click', () => window.print());
-  $$('[data-mark]', panel).forEach((b) => b.addEventListener('click', () => withLoading(b, async () => {
-    try {
-      await api(`/registrations/${b.dataset.id}/attendance`, { method: 'POST', body: { status: b.dataset.mark } });
-      loadAttendance();
-    } catch (err) {
-      toast(err.message, 'error');
+  const res = await withState(panel, () => api(`/initiatives/${id}/participants`, { query: { status: 'roster', limit: 200 } }), { onRetry: loadAttendance });
+  if (!res) return;
+  const { items, initiative } = res.data;
+  const started = new Date(initiative.startAt) <= new Date();
+  const open = started && initiative.displayStatus !== 'cancelled';
+  const done = items.filter((r) => ['attended', 'absent'].includes(r.status)).length;
+  panel.innerHTML = `
+    ${!started ? `<div class="mb-2">${alertBox('info', `Attendance opens when the initiative starts (${esc(fmtDateTime(initiative.startAt))}). Approved volunteers are listed below.`)}</div>` : ''}
+    ${initiative.displayStatus === 'cancelled' ? `<div class="mb-2">${alertBox('warning', 'This initiative was cancelled, so attendance cannot be recorded.')}</div>` : ''}
+    <div class="card"><div class="card-header"><h3>Roster · ${items.length} approved</h3><div class="row"><span class="text-sm muted">${done}/${items.length} marked</span><button class="btn btn-sm btn-ghost no-print" id="print-btn">Print roster</button></div></div>
+    ${items.length ? `<div class="table-wrap"><table class="table table-responsive"><thead><tr><th>#</th><th>Volunteer</th><th>Phone</th><th>Status</th><th class="text-right no-print">Mark</th></tr></thead><tbody>
+      ${items.map((r, n) => `<tr><td data-label="#">${n + 1}</td><td data-label="Volunteer">${person(r.user, { link: false })}</td><td data-label="Phone" class="text-sm">${esc(r.user.phone || '—')}</td>
+        <td data-label="Status">${regBadge(r.status)}${r.attendance ? `<div class="text-xs muted">by ${esc(r.attendance.markedBy || '—')}, ${esc(relTime(r.attendance.markedAt))}</div>` : ''}</td>
+        <td class="actions-cell no-print"><div class="row" style="gap:6px;justify-content:flex-end">
+          <button class="btn btn-sm ${r.status === 'attended' ? 'btn-success' : 'btn-secondary'}" data-att="attended" data-rid="${r._id}" ${open ? '' : 'disabled'} aria-pressed="${r.status === 'attended'}">${icon('check')} Attended</button>
+          <button class="btn btn-sm ${r.status === 'absent' ? 'btn-danger-solid' : 'btn-secondary'}" data-att="absent" data-rid="${r._id}" ${open ? '' : 'disabled'} aria-pressed="${r.status === 'absent'}">${icon('x')} Absent</button>
+        </div></td></tr>`).join('')}
+    </tbody></table></div>` : emptyHtml({ icon: 'users', title: 'No approved volunteers yet' })}</div>`;
+  $('#print-btn')?.addEventListener('click', () => window.print());
+  panel.querySelectorAll('[data-att]').forEach((b) => b.addEventListener('click', async () => {
+    const r = items.find((x) => x._id === b.dataset.rid);
+    if (r.status === b.dataset.att) return;
+    if (['attended', 'absent'].includes(r.status)) {
+      const ok = await confirmDialog({ title: 'Correct attendance?', message: `Change ${r.user.fullName} from ${r.status} to ${b.dataset.att}? The change is recorded with your name and the time.`, confirmText: 'Correct' });
+      if (!ok) return;
     }
-  })));
+    setBusy(b, true, '');
+    try {
+      await api(`/registrations/${r._id}/attendance`, { method: 'POST', body: { status: b.dataset.att } });
+      loadAttendance();
+    } catch (err) { setBusy(b, false); toast(err.message, 'error'); }
+  }));
 }
 
-/* ───────── Announcements tab ───────── */
-function loadAnnouncements() {
+/* ─── Announcements ─── */
+async function loadAnnouncements() {
   const panel = $('#panel-announcements');
-  const list = (initiative.announcements || []).slice().reverse();
-  const canPost = initiative.status === 'published';
+  const res = await withState(panel, () => api(`/initiatives/${id}`));
+  if (!res) return;
+  const init = res.data;
+  const canSend = init.status === 'published' && init.displayStatus !== 'cancelled';
   panel.innerHTML = `<div class="layout-sidebar">
-    <div class="stack">${list.length ? list.map((a) => `<div class="card"><div class="card-body"><strong>${esc(a.title)}</strong><div class="text-xs muted mb-2">${esc(timeAgo(a.createdAt))}</div><p class="prose mb-0">${esc(a.message)}</p></div></div>`).join('') : `<div class="card">${emptyState('No announcements yet', 'Send updates like meeting times or what to bring.', '', 'bell')}</div>`}</div>
-    <form class="card" id="ann-form" novalidate><div class="card-body stack-sm">
-      <h3>New announcement</h3>
-      ${canPost ? '' : '<p class="muted text-sm">Announcements can only be sent for published initiatives.</p>'}
-      <div class="field"><label for="a-title">Title</label><input class="input" id="a-title" name="title" maxlength="150" required ${canPost ? '' : 'disabled'}></div>
-      <div class="field"><label for="a-msg">Message</label><textarea class="textarea" id="a-msg" name="message" rows="5" maxlength="3000" required ${canPost ? '' : 'disabled'}></textarea></div>
-      <div class="field"><label for="a-aud">Send to</label><select class="select" id="a-aud" name="audience" ${canPost ? '' : 'disabled'}><option value="all">Everyone registered (incl. pending)</option><option value="approved">Approved volunteers only</option></select></div>
-      <div id="ann-notice"></div>
-      <button class="btn btn-primary" type="submit" ${canPost ? '' : 'disabled'}>Send announcement</button>
-    </div></form></div>`;
-
-  $('#ann-form').addEventListener('submit', (e) => {
+    <div class="card"><div class="card-header"><h3>Past announcements</h3></div>
+      ${init.announcements?.length ? `<ul class="list">${[...init.announcements].reverse().map((a) => `<li class="list-item" style="display:block"><strong>${esc(a.title)}</strong><div class="text-xs muted">${esc(fmtDateTime(a.createdAt))}</div><p class="pre-line text-sm mt-1 mb-0">${esc(a.message)}</p></li>`).join('')}</ul>` : emptyHtml({ icon: 'megaphone', title: 'No announcements yet', text: 'Announcements are sent as notifications to registered volunteers and shown on the initiative page.' })}
+    </div>
+    <div class="card"><div class="card-body">
+      <h3>Send an announcement</h3>
+      ${canSend ? `<form id="ann-form" class="stack" novalidate>
+        <div class="field"><label for="ann-title">Title <span class="req">*</span></label><input class="input" id="ann-title" name="title" maxlength="150" placeholder="e.g. Call time moved to 7:30 AM"></div>
+        <div class="field"><label for="ann-message">Message <span class="req">*</span></label><textarea class="textarea" id="ann-message" name="message" rows="5" maxlength="3000"></textarea></div>
+        <div class="field"><label for="ann-audience">Send to</label><select class="select" id="ann-audience" name="audience"><option value="all">All registered (pending + approved)</option><option value="approved">Approved volunteers only</option></select></div>
+        <button class="btn btn-primary" type="submit">${icon('megaphone')} Send announcement</button></form>` : alertBox('info', 'Announcements can be sent for published initiatives that are not cancelled.')}
+    </div></div></div>`;
+  const form = $('#ann-form');
+  if (!form) return;
+  const store = persistForm(form, `ann-${id}`);
+  store.restore();
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.currentTarget));
-    withLoading(e.currentTarget.querySelector('[type=submit]'), async () => {
-      try {
-        const { data } = await api(`/initiatives/${id}/announcements`, { method: 'POST', body });
-        toast(`Sent to ${data.recipients} volunteer${data.recipients === 1 ? '' : 's'}`);
-        await loadSummary();
-        loadAnnouncements();
-      } catch (err) {
-        notice('#ann-notice', err.message);
-      }
-    });
+    clearErrors(form);
+    const body = { title: form.title.value.trim(), message: form.message.value.trim(), audience: form.audience.value };
+    const errs = {};
+    if (body.title.length < 3) errs.title = 'Enter a title (at least 3 characters)';
+    if (body.message.length < 5) errs.message = 'Enter a message';
+    if (showErrors(form, errs)) return;
+    const ok = await confirmDialog({ title: 'Send this announcement?', message: 'Volunteers will receive it as a notification (and email, if enabled).', confirmText: 'Send' });
+    if (!ok) return;
+    const btn = form.querySelector('button[type=submit]');
+    setBusy(btn, true, 'Sending…');
+    try {
+      const { data } = await api(`/initiatives/${id}/announcements`, { method: 'POST', body });
+      store.clear();
+      toast(`Announcement sent to ${data.recipients} volunteer${data.recipients === 1 ? '' : 's'}.`, 'success');
+      loadAnnouncements();
+    } catch (err) { setBusy(btn, false); showErrors(form, err.details); toast(err.message, 'error'); }
   });
 }
 
-/* ───────── Tabs ───────── */
 const loaders = { participants: loadParticipants, payments: loadPayments, attendance: loadAttendance, announcements: loadAnnouncements };
-function showTab(name) {
-  state.tab = name;
-  $$('#tabs .tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
-  Object.keys(loaders).forEach((k) => {
-    $(`#panel-${k}`).hidden = k !== name;
-  });
-  Promise.resolve(loaders[name]()).catch((err) => {
-    $(`#panel-${name}`).innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;
-  });
-}
-$$('#tabs .tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
-
-async function refresh() {
-  await loadSummary();
-  showTab(state.tab);
-}
-
-try {
-  if (!id) throw new Error('This link is missing an initiative ID.');
-  await refresh();
-  if (param('tab') && loaders[param('tab')]) showTab(param('tab'));
-} catch (err) {
-  $('#summary').innerHTML = emptyState('Cannot manage this initiative', err.message, '<a class="btn btn-primary" href="/host.html">Back to host dashboard</a>');
-  $('#tabs').hidden = true;
-}
+const tabs = setupTabs($('#tabs'), (t) => {
+  state.tab = t;
+  history.replaceState(null, '', `?id=${encodeURIComponent(id)}&tab=${t}`);
+  loaders[t]();
+});
+await loadParticipants();
+if (state.tab !== 'participants') tabs.select(state.tab);

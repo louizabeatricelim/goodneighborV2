@@ -18,7 +18,7 @@ GoodNeighbor helps residents find and join volunteer initiatives around CDO: cle
 | **Organizations** | Groups with owners, admins and members that can host initiatives together |
 | **Admins** | Verify professionals and organizations, suspend accounts, monitor initiatives, payments and activity |
 
-Extras: in-app notifications, optional email notifications (Gmail API), and an optional AI planning assistant (Google Gemini).
+Extras: in-app notifications, an initiative group chat, and optional email notifications (Gmail API).
 
 ## Tech stack
 
@@ -28,7 +28,7 @@ Extras: in-app notifications, optional email notifications (Gmail API), and an o
 | Backend | Node.js + Express |
 | Database | MongoDB (Mongoose), file uploads in GridFS |
 | Auth | JWT bearer tokens, bcrypt |
-| Third-party APIs | Google Gemini (AI assistant), Gmail API (emails), OpenStreetMap / Leaflet (maps) |
+| Third-party APIs | Gmail API (emails), OpenStreetMap / Leaflet (maps) |
 
 ## Team
 
@@ -91,7 +91,7 @@ goodneighborV2/
 │   ├── app.js         Express setup and routes
 │   ├── routes/        One file per module (auth, initiatives, registrations, ...)
 │   ├── models/        MongoDB models
-│   ├── services/      Business rules (registration flow, notifications, AI, email)
+│   ├── services/      Business rules (registration flow, notifications, email)
 │   ├── utils/         Validation, responses, file storage
 │   └── scripts/       Admin and setup scripts
 └── docs/              API spec

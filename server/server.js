@@ -10,7 +10,7 @@ async function start() {
   // Start HTTP first so the static site and /api/health respond even while the DB reconnects.
   const server = app.listen(env.port, () => {
     console.log(`[server] GoodNeighbor Health running at http://localhost:${env.port}`);
-    console.log(`[server] AI: ${env.gemini.enabled ? `enabled (${env.gemini.model})` : 'disabled (no GEMINI_API_KEY)'} · Email: ${env.gmail.enabled ? 'enabled' : 'disabled (Gmail API not configured)'}`);
+    console.log(`[server] Email: ${env.gmail.enabled ? 'enabled' : 'disabled (Gmail API not configured)'}`);
   });
 
   const tryConnect = async (attempt = 1) => {

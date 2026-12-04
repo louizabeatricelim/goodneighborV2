@@ -26,18 +26,6 @@ const paymentSchema = new mongoose.Schema(
     reviewedAt: Date,
     rejectionReason: { type: String, maxlength: 500 },
 
-    // Optional Gemini pre-read. Advisory only — never used to confirm a payment.
-    aiAnalysis: {
-      status: { type: String, enum: ['not_run', 'pending', 'done', 'failed'], default: 'not_run' },
-      extracted: {
-        referenceNumber: String,
-        amount: Number,
-        transactionDate: String,
-        provider: String,
-      },
-      flags: [{ type: String, maxlength: 200 }],
-      analyzedAt: Date,
-    },
   },
   { timestamps: true }
 );

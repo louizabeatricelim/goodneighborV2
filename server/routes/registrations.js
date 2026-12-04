@@ -146,7 +146,7 @@ router.get('/:id', requireAuth, asyncHandler(async (req, res) => {
   const reg = await loadRegistration(req.params.id);
   const own = String(reg.user) === String(req.user._id);
   if (!own && !isHostOf(req.user, reg.initiative) && !isAdmin(req.user)) throw ApiError.forbidden();
-  const payments = await Payment.find({ registration: reg._id }).sort({ createdAt: -1 }).select('-aiAnalysis').lean();
+  const payments = await Payment.find({ registration: reg._id }).sort({ createdAt: -1 }).lean();
   const out = reg.toJSON();
   out.initiative = initiativeCard(reg.initiative);
   out.payments = payments.map(({ referenceKey, referenceLocked, ...p }) => p);

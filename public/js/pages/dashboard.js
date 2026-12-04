@@ -1,57 +1,72 @@
-// Dashboard: my stats, upcoming initiatives, payments to do, latest notifications, new initiatives
-import { api } from '/js/api.js';
-import { initPage, getMeta, esc, icon, loading, emptyState, fmtRange, timeAgo, peso, regBadge, payBadge, $ } from '/js/ui.js';
-import { cardsGrid, placeText } from '/js/cards.js';
+import { api, getMeta } from '../api.js';
+import { initPage } from '../layout.js';
+import {
+  $, esc, icon, withState, initiativeCardHtml, emptyHtml, regBadge, payBadge, fmtRange, dateTile, relTime, peso, alertBox,
+} from '../ui.js';
 
-const user = await initPage({ active: 'dashboard', requireAuth: true });
-$('#greeting').textContent = `Welcome back, ${user.fullName.split(' ')[0]}!`;
-const root = $('#root');
-root.innerHTML = loading();
+const user = await initPage({ auth: 'user' });
+const meta = await getMeta();
+$('#welcome').textContent = `Welcome, ${user.fullName.split(' ')[0]}!`;
 
-try {
-  const [{ data }, meta] = await Promise.all([api('/users/me/dashboard'), getMeta()]);
-  const s = data.stats;
+const root = $('#dash');
 
-  const stat = (n, label, cls = '') => `<div class="card stat ${cls}"><strong>${n}</strong><span>${label}</span></div>`;
+function stat(label, value, hint, href) {
+  const inner = `<div class="stat-label">${esc(label)}</div><div class="stat-value">${esc(value)}</div>${hint ? `<div class="stat-hint">${esc(hint)}</div>` : ''}`;
+  return href ? `<a class="card stat accent" href="${href}" style="color:inherit;text-decoration:none">${inner}</a>` : `<div class="card stat accent">${inner}</div>`;
+}
 
-  const payments = data.paymentAttention.map((r) => {
-    const msg = { unpaid: 'Submit your payment proof', pending: 'Payment waiting for host verification', rejected: 'Payment was not accepted. Please resubmit' }[r.paymentStatus];
-    return `<a class="notice ${r.paymentStatus === 'pending' ? 'notice-info' : 'notice-warn'} row-between" href="/initiative.html?id=${esc(r.initiative._id)}" style="display:flex">
-      <span>${icon('peso', 16)} <strong>${esc(r.initiative.title)}</strong> · ${esc(msg)}</span><span>${peso(r.initiative.fee)} →</span></a>`;
-  }).join('');
+async function load() {
+  const res = await withState(root, () => api('/users/me/dashboard'), { onRetry: load });
+  if (!res) return;
+  const d = res.data;
+  const v = user.verification?.status;
 
-  const upcoming = data.upcoming.length
-    ? `<div class="card list-rows">${data.upcoming.map((r) => `
-        <a href="/initiative.html?id=${esc(r.initiative._id)}">
-          <div style="flex:1;min-width:0"><strong>${esc(r.initiative.title)}</strong>
-            <div class="text-sm muted">${esc(fmtRange(r.initiative.startAt, r.initiative.endAt))} · ${esc(placeText(r.initiative.location))}</div></div>
-          ${regBadge(r.status)}${r.paymentStatus !== 'not_required' ? payBadge(r.paymentStatus) : ''}
-        </a>`).join('')}</div>`
-    : `<div class="card">${emptyState('No upcoming initiatives', 'Find one to join this week.', '<a class="btn btn-primary" href="/explore.html">Explore initiatives</a>', 'calendar')}</div>`;
+  const verifyNudge = !v || v === 'not_submitted'
+    ? alertBox('info', `<strong>Are you a healthcare professional or student?</strong> <a href="/profile.html#verification">Submit your credentials</a> to get a verified badge and host medical missions.`)
+    : v === 'pending' ? alertBox('info', 'Your professional verification is under review by the administrators.') : '';
 
-  const notes = data.notifications.latest.length
-    ? `<div class="card list-rows">${data.notifications.latest.map((n) => `
-        <a href="${esc(n.link || '/notifications.html')}" class="${n.read ? '' : 'unread'}">
-          <div style="min-width:0"><strong class="text-sm">${esc(n.title)}</strong><div class="text-xs muted">${esc(timeAgo(n.createdAt))}</div></div>
-        </a>`).join('')}</div>`
-    : `<div class="card"><div class="card-body muted text-sm">No notifications yet.</div></div>`;
+  const upcoming = d.upcoming.length
+    ? `<ul class="list">${d.upcoming.map((r) => `<li class="list-item">${dateTile(r.initiative.startAt)}
+        <div class="grow"><a href="/initiative.html?id=${esc(r.initiative._id)}"><strong>${esc(r.initiative.title)}</strong></a>
+          <div class="text-sm muted">${esc(fmtRange(r.initiative.startAt, r.initiative.endAt))} · ${esc(r.initiative.location?.name || '')}</div>
+          <div class="row mt-1" style="gap:6px">${regBadge(r.status)} ${r.paymentStatus !== 'not_required' ? payBadge(r.paymentStatus) : ''}</div></div></li>`).join('')}</ul>`
+    : emptyHtml({ icon: 'calendar', title: 'No upcoming initiatives', text: "You haven't registered for anything coming up yet.", action: '<a class="btn btn-primary" href="/explore.html">Find an initiative</a>' });
+
+  const payments = d.paymentAttention.length
+    ? `<ul class="list">${d.paymentAttention.map((p) => `<li class="list-item"><div class="grow"><a href="/initiative.html?id=${esc(p.initiative._id)}"><strong>${esc(p.initiative.title)}</strong></a><div class="text-sm muted">Fee: ${peso(p.initiative.fee)}</div></div>${payBadge(p.paymentStatus)}</li>`).join('')}</ul>`
+    : `<div class="card-body text-sm muted">No payments need your attention.</div>`;
+
+  const notifs = d.notifications.latest.length
+    ? `<ul class="list">${d.notifications.latest.map((n) => `<li class="list-item ${n.read ? '' : 'unread'}">${n.read ? '' : '<span class="dot" aria-label="Unread"></span>'}<div class="grow"><a href="${esc(n.link || '/notifications.html')}" style="color:inherit"><strong class="text-sm">${esc(n.title)}</strong></a><div class="text-xs muted">${esc(relTime(n.createdAt))}</div></div></li>`).join('')}</ul>`
+    : `<div class="card-body text-sm muted">You're all caught up.</div>`;
 
   root.innerHTML = `
+    ${verifyNudge ? `<div class="mb-3">${verifyNudge}</div>` : ''}
     <div class="grid grid-4 mb-3">
-      ${stat(s.upcoming, 'Upcoming (approved)')}
-      ${stat(s.pending, 'Waiting for approval', 'stat-amber')}
-      ${stat(s.attended, 'Initiatives attended', 'stat-coral')}
-      ${stat(s.hosted, 'Initiatives hosted')}
+      ${stat('Upcoming', d.stats.upcoming, 'approved registrations', '/history.html?tab=upcoming')}
+      ${stat('Pending', d.stats.pending, 'awaiting host approval', '/history.html?tab=upcoming')}
+      ${stat('Attended', d.stats.attended, `${d.stats.totalRegistrations} total registrations`, '/history.html?tab=past')}
+      ${stat('Hosted', d.stats.hosted, 'initiatives you created', '/host.html')}
     </div>
-    ${payments ? `<div class="mb-3">${payments}</div>` : ''}
-    <div class="layout-sidebar mb-3">
-      <section><div class="row-between mb-2"><h2 class="mb-0">My upcoming initiatives</h2><a href="/history.html" class="text-sm">See all →</a></div>${upcoming}</section>
-      <section><div class="row-between mb-2"><h2 class="mb-0">Notifications</h2><a href="/notifications.html" class="text-sm">${data.notifications.unread ? `${data.notifications.unread} unread →` : 'See all →'}</a></div>${notes}</section>
-    </div>
-    <section>
-      <div class="row-between mb-2"><h2 class="mb-0">Newly posted</h2><a href="/explore.html?sort=newest" class="text-sm">Explore all →</a></div>
-      ${data.recentInitiatives.length ? cardsGrid(data.recentInitiatives, meta.categories) : '<p class="muted">No new initiatives right now.</p>'}
-    </section>`;
-} catch (err) {
-  root.innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;
+    <div class="layout-sidebar">
+      <div class="stack">
+        <div class="card"><div class="card-header"><h2>Your upcoming initiatives</h2><a href="/history.html" class="text-sm">View history</a></div>${upcoming}</div>
+        <div>
+          <div class="row-between mb-2"><h2 class="mb-0">Recently published</h2><a href="/explore.html?sort=newest" class="text-sm">See more</a></div>
+          ${d.recentInitiatives.length ? `<div class="grid grid-2">${d.recentInitiatives.slice(0, 4).map((i) => initiativeCardHtml(i, meta)).join('')}</div>` : `<div class="card">${emptyHtml({ icon: 'search', title: 'Nothing new yet', text: 'Check back soon for new initiatives.' })}</div>`}
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card"><div class="card-header"><h3>${icon('wallet')} Payments</h3></div>${payments}</div>
+        <div class="card"><div class="card-header"><h3>Notifications ${d.notifications.unread ? `<span class="badge badge-red">${d.notifications.unread} new</span>` : ''}</h3><a href="/notifications.html" class="text-sm">All</a></div>${notifs}</div>
+        <div class="card"><div class="card-body stack-sm">
+          <h3>Quick actions</h3>
+          <a href="/explore.html" class="btn btn-secondary btn-block">${icon('search')} Explore initiatives</a>
+          <a href="/initiative-form.html" class="btn btn-secondary btn-block">${icon('plus')} Create an initiative</a>
+          <a href="/host.html" class="btn btn-secondary btn-block">${icon('clipboard')} Host dashboard</a>
+          <a href="/profile.html" class="btn btn-secondary btn-block">${icon('user')} Edit profile</a>
+        </div></div>
+      </div>
+    </div>`;
 }
+load();

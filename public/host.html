@@ -12,20 +12,23 @@
   <main class="page">
     <div class="container">
       <div class="page-header">
-        <div><h1>Host dashboard</h1><p>Create initiatives, review volunteers, and track attendance.</p></div>
-        <a href="/initiative-form.html" class="btn btn-primary">+ New initiative</a>
+        <div><h1>Host dashboard</h1><p>Create initiatives, manage volunteers, and track payments and attendance.</p></div>
+        <a href="/initiative-form.html" class="btn btn-primary">+ Create initiative</a>
       </div>
       <div id="stats" class="mb-3"></div>
-      <div id="verify-tip"></div>
-      <div class="tabs" role="tablist" id="tabs">
-        <button class="tab" role="tab" data-tab="all" aria-selected="true">All</button>
-        <button class="tab" role="tab" data-tab="draft" aria-selected="false">Drafts</button>
-        <button class="tab" role="tab" data-tab="upcoming" aria-selected="false">Upcoming</button>
-        <button class="tab" role="tab" data-tab="ongoing" aria-selected="false">Ongoing</button>
-        <button class="tab" role="tab" data-tab="completed" aria-selected="false">Completed</button>
-        <button class="tab" role="tab" data-tab="cancelled" aria-selected="false">Cancelled</button>
+      <div class="card">
+        <div class="card-header" style="padding-bottom:0;border-bottom:0">
+          <div class="tabs w-full mb-0" role="tablist" aria-label="Initiatives" id="tabs">
+            <button class="tab" role="tab" data-tab="all" aria-selected="true">All</button>
+            <button class="tab" role="tab" data-tab="draft">Drafts</button>
+            <button class="tab" role="tab" data-tab="upcoming">Upcoming</button>
+            <button class="tab" role="tab" data-tab="ongoing">Ongoing</button>
+            <button class="tab" role="tab" data-tab="completed">Completed</button>
+            <button class="tab" role="tab" data-tab="cancelled">Cancelled</button>
+          </div>
+        </div>
+        <div id="list"></div>
       </div>
-      <div id="list"></div>
       <div id="pager"></div>
     </div>
   </main>
