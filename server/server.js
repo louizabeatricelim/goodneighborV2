@@ -5,6 +5,7 @@ assertRequired();
 
 const app = require('./app');
 const { connectDB } = require('./config/db');
+const { ensureAdmin } = require('./utils/ensure-admin');
 
 async function start() {
   // Start HTTP first so the static site and /api/health respond even while the DB reconnects.
@@ -20,6 +21,12 @@ async function start() {
       const wait = Math.min(30, attempt * 5);
       console.error(`[db] Could not connect (attempt ${attempt}): ${err.message}. Retrying in ${wait}s…`);
       setTimeout(() => tryConnect(attempt + 1), wait * 1000);
+      return;
+    }
+    try {
+      await ensureAdmin();
+    } catch (err) {
+      console.error(`[admin] Could not set up administrator: ${err.message}`);
     }
   };
   tryConnect();
