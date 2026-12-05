@@ -10,7 +10,7 @@ const root = $('#root');
 const id = params().get('id');
 
 function render(o) {
-  document.title = `${o.name} — GoodNeighbor Health`;
+  document.title = `${o.name} — GoodNeighbor`;
   const manager = ['owner', 'admin'].includes(o.myRole) || session.isAdmin;
   const isOwner = o.myRole === 'owner' || session.isAdmin;
   root.innerHTML = `

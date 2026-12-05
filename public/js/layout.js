@@ -37,7 +37,7 @@ function renderHeader() {
     : `<a href="/login.html" class="btn btn-ghost btn-sm">Log in</a><a href="/register.html" class="btn btn-primary btn-sm">Sign up</a>`;
 
   el.innerHTML = `<div class="container">
-    <a href="/" class="brand" aria-label="GoodNeighbor Health home">${LOGO}<span>GoodNeighbor<small>Health</small></span></a>
+    <a href="/" class="brand" aria-label="GoodNeighbor home">${LOGO}<span>GoodNeighbor</span></a>
     <nav class="nav" id="main-nav" aria-label="Main">${nav}</nav>
     <div class="header-actions">${right}
       <button class="icon-btn menu-toggle" id="menu-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="main-nav">${icon('menu')}</button>
@@ -70,13 +70,13 @@ function renderFooter() {
   el.className = 'site-footer';
   el.innerHTML = `<div class="container">
     <div class="footer-grid">
-      <div><a href="/" class="brand">${LOGO}<span>GoodNeighbor<small>Health</small></span></a>
+      <div><a href="/" class="brand">${LOGO}<span>GoodNeighbor</span></a>
         <p class="mt-2" style="max-width:380px">A centralized platform connecting healthcare initiative hosts with volunteers across Northern Mindanao.</p>
-        <p class="text-xs">GoodNeighbor Health is a volunteer coordination platform. It does not provide medical advice or diagnosis.</p></div>
+        <p class="text-xs">GoodNeighbor is a volunteer coordination platform. It does not provide medical advice or diagnosis.</p></div>
       <div><h4>Platform</h4><ul><li><a href="/explore.html">Explore initiatives</a></li><li><a href="/host.html">Host an initiative</a></li><li><a href="/organizations.html">Organizations</a></li></ul></div>
       <div><h4>Account</h4><ul>${session.isAdmin ? '<li><a href="/admin.html">Admin dashboard</a></li>' : session.user ? '<li><a href="/dashboard.html">Dashboard</a></li><li><a href="/profile.html">Profile & verification</a></li>' : '<li><a href="/register.html">Create an account</a></li><li><a href="/login.html">Log in</a></li>'}</ul></div>
     </div>
-    <div class="footer-bottom"><span>© ${new Date().getFullYear()} GoodNeighbor Health</span></div>
+    <div class="footer-bottom"><span>© ${new Date().getFullYear()} GoodNeighbor</span></div>
   </div>`;
 }
 
@@ -108,6 +108,32 @@ export function updateBell(n) {
   badge.textContent = n > 99 ? '99+' : n;
 }
 
+/** Add a show/hide (eye) button to every password field on the page. */
+export function setupPasswordToggles(root = document) {
+  root.querySelectorAll('input[type="password"]:not([data-pw-toggle])').forEach((input) => {
+    input.dataset.pwToggle = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'pw-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pw-toggle';
+    btn.setAttribute('aria-label', 'Show password');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.innerHTML = icon('eye');
+    btn.addEventListener('click', () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = icon(show ? 'eyeOff' : 'eye');
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.setAttribute('aria-pressed', String(show));
+      input.focus();
+    });
+    wrap.appendChild(btn);
+  });
+}
+
 /** Initialise page chrome. Options: { auth: 'required'|'guest'|'admin'|'user'|undefined } */
 export async function initPage(opts = {}) {
   if (opts.auth && opts.auth !== 'guest' && !session.token) {
@@ -137,6 +163,7 @@ export async function initPage(opts = {}) {
   renderHeader();
   renderFooter();
   setupOffline();
+  setupPasswordToggles();
   if (session.token) {
     refreshBell();
     clearInterval(pollTimer);

@@ -162,7 +162,7 @@ function paymentCard(i) {
 }
 
 function render(i) {
-  document.title = `${i.title} — GoodNeighbor Health`;
+  document.title = `${i.title} — GoodNeighbor`;
   const c = i.coordinates;
   const taken = i.slotsTaken || 0;
   const pct = i.capacity ? Math.min(100, Math.round((taken / i.capacity) * 100)) : 0;
@@ -223,7 +223,7 @@ function render(i) {
           ${i.contact.name ? `<div>${icon('user', 'muted')} ${esc(i.contact.name)}</div>` : ''}
           ${i.contact.phone ? `<div>${esc(i.contact.phone)}</div>` : ''}
           ${i.contact.email ? `<div><a href="mailto:${esc(i.contact.email)}">${esc(i.contact.email)}</a></div>` : ''}</div></div>` : ''}
-        <p class="text-xs muted">GoodNeighbor Health coordinates volunteers. It does not provide medical advice.</p>
+        <p class="text-xs muted">GoodNeighbor coordinates volunteers. It does not provide medical advice.</p>
       </aside>
     </div>`;
 

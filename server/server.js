@@ -10,7 +10,7 @@ const { ensureAdmin } = require('./utils/ensure-admin');
 async function start() {
   // Start HTTP first so the static site and /api/health respond even while the DB reconnects.
   const server = app.listen(env.port, () => {
-    console.log(`[server] GoodNeighbor Health running at http://localhost:${env.port}`);
+    console.log(`[server] GoodNeighbor running at http://localhost:${env.port}`);
     console.log(`[server] Email: ${env.gmail.enabled ? 'enabled' : 'disabled (Gmail API not configured)'}`);
   });
 

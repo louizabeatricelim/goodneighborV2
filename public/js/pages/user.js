@@ -12,7 +12,7 @@ async function load() {
   const res = await withState(root, () => api(`/users/${encodeURIComponent(id)}`, { redirectOn401: false }), { onRetry: load });
   if (!res) return;
   const { user: u, hosted, stats } = res.data;
-  document.title = `${u.fullName} — GoodNeighbor Health`;
+  document.title = `${u.fullName} — GoodNeighbor`;
   const chips = (arr) => (arr?.length ? `<div class="chip-list">${arr.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : '<span class="muted text-sm">Not shared</span>');
   root.innerHTML = `<div class="layout-sidebar">
     <div class="stack">

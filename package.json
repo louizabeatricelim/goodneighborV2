@@ -1,7 +1,7 @@
 {
   "name": "goodneighbor-health",
   "version": "1.0.0",
-  "description": "GoodNeighbor Health — healthcare volunteer coordination platform for Northern Mindanao (Team Nexus4)",
+  "description": "GoodNeighbor — healthcare volunteer coordination platform for Northern Mindanao (Team Nexus4)",
   "main": "server/server.js",
   "private": true,
   "scripts": {

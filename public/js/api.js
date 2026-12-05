@@ -1,4 +1,4 @@
-// GoodNeighbor Health — API client & session store
+// GoodNeighbor — API client & session store
 const TOKEN_KEY = 'gn_token';
 const USER_KEY = 'gn_user';
 

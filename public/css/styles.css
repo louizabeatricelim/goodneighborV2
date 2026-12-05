@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GoodNeighbor Health — Design System
+   GoodNeighbor — Design System
    Clean, calm, clinical teal. One stylesheet for every page.
    Type: SF Pro on Apple devices (system font), Inter everywhere else.
    ========================================================================== */
@@ -702,3 +702,11 @@ small, .muted { color: var(--text-2); }
   body { background: #fff; }
   .card { box-shadow: none; }
 }
+
+/* Show/hide password */
+.pw-wrap { position: relative; width: 100%; }
+.pw-wrap .input { padding-right: 46px; }
+.pw-toggle { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--text-2); border-radius: 8px; cursor: pointer; }
+.pw-toggle:hover { color: var(--primary); background: var(--surface-2); }
+.pw-toggle:focus-visible { outline: none; box-shadow: var(--focus); }
+.pw-toggle svg { width: 20px; height: 20px; }
