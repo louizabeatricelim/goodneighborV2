@@ -79,9 +79,16 @@ router.post('/register', authLimiter, emailLimiter, asyncHandler(async (req, res
     await deliver({
       to: email,
       subject: 'Your GoodNeighbor verification code',
-      title: 'Verify your email',
-      message: `Enter this code to finish creating your account:\n\n${code}\n\nThe code expires in 15 minutes. If you did not sign up, you can ignore this email.`,
+      eyebrow: 'Create your account',
+      title: 'Verify your',
+      accent: 'email',
+      intro: `Welcome to GoodNeighbor, ${fullName.split(' ')[0]}! Enter this code on the sign-up page to finish creating your account.`,
+      codeLabel: 'Verification code',
+      code,
+      cta: 'Finish signing up',
       link: '/register.html',
+      note: 'The code expires in 15 minutes. If you did not sign up for GoodNeighbor, you can safely ignore this email.',
+      preheader: `Your verification code is ${code}`,
     });
   } catch (err) {
     await PendingSignup.deleteOne({ email });
@@ -146,9 +153,16 @@ router.post('/forgot-password', authLimiter, emailLimiter, asyncHandler(async (r
   await deliver({
     to: email,
     subject: 'Your new GoodNeighbor password',
-    title: 'Your new password',
-    message: `We set a new password for your GoodNeighbor account.\n\n${password}\n\nLog in with this password. You can change it from your profile after you sign in.`,
+    eyebrow: 'Password reset',
+    title: 'Your new',
+    accent: 'password',
+    intro: 'We set a new password for your GoodNeighbor account. Use it to log in, then change it from your profile.',
+    codeLabel: 'Temporary password',
+    code: password,
+    cta: 'Log in',
     link: '/login.html',
+    note: 'Your old password no longer works and you were signed out on other devices. If you did not ask for this, log in with the password above and change it right away.',
+    preheader: 'Here is your new GoodNeighbor password',
   });
   await user.setPassword(password);
   user.tokenVersion = (user.tokenVersion || 0) + 1;

@@ -6,12 +6,13 @@ assertRequired();
 const app = require('./app');
 const { connectDB } = require('./config/db');
 const { ensureAdmin } = require('./utils/ensure-admin');
+const { startReminderLoop } = require('./services/reminders');
 
 async function start() {
   // Start HTTP first so the static site and /api/health respond even while the DB reconnects.
   const server = app.listen(env.port, () => {
     console.log(`[server] GoodNeighbor running at http://localhost:${env.port}`);
-    console.log(`[server] Email: ${env.gmail.enabled ? 'enabled' : 'disabled (Gmail API not configured)'}`);
+    console.log(`[server] Email: ${env.brevo.enabled ? 'Brevo' : env.gmail.enabled ? 'Gmail' : 'disabled (set BREVO_API_KEY + BREVO_SENDER_EMAIL)'}`);
   });
 
   const tryConnect = async (attempt = 1) => {
@@ -30,6 +31,7 @@ async function start() {
     }
   };
   tryConnect();
+  startReminderLoop();
 
   const shutdown = (sig) => {
     console.log(`[server] ${sig} received, shutting down`);

@@ -12,6 +12,7 @@ const { initiativeCard } = require('../utils/serialize');
 const { isHostOf } = require('../services/access');
 const { transition, reserveSlot, releaseSlot } = require('../services/registrationFlow');
 const { notify } = require('../services/notify');
+const { initiativeDetails } = require('../services/initiativeEmail');
 const { logActivity } = require('../services/activity');
 
 const link = (initiativeId) => `/initiative.html?id=${initiativeId}`;
@@ -85,6 +86,9 @@ router.post('/', requireAuth, writeLimiter, asyncHandler(async (req, res) => {
       : 'Your application was sent to the host. You will be notified once it is approved or declined.') + payMsg,
     resource: { kind: 'registration', id: reg._id },
     link: link(initiativeId),
+    emailLayout: status === 'approved'
+      ? { eyebrow: 'Registration confirmed', title: "You're", accent: 'registered', details: initiativeDetails(initiative, { includeFee: isPaid }), cta: 'View initiative', note: "We'll email you a reminder the day before. If you can no longer attend, please cancel from the initiative page so someone else can take your slot." }
+      : { eyebrow: 'Application received', title: 'Application', accent: 'sent', details: initiativeDetails(initiative, { includeFee: isPaid }), cta: 'View initiative', note: "We'll email you as soon as the host approves or declines your application." },
   });
   notify(initiative.host, {
     type: 'new_registration',
@@ -201,6 +205,7 @@ router.post('/:id/approve', requireAuth, writeLimiter, asyncHandler(async (req, 
     message: `Your application was approved by the host. See you there!${reg.paymentStatus === 'unpaid' ? `\nReminder: please submit your payment of ₱${reg.initiative.payment?.fee} from the initiative page.` : ''}`,
     resource: { kind: 'registration', id: reg._id },
     link: link(reg.initiative._id),
+    emailLayout: { eyebrow: 'Registration confirmed', title: "You're", accent: 'confirmed', details: initiativeDetails(reg.initiative), cta: 'View initiative', note: "We'll email you a reminder the day before. If you can no longer attend, please cancel from the initiative page so someone else can take your slot." },
   });
   ok(res, updated);
 }));

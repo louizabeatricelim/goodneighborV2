@@ -13,7 +13,7 @@ router.get('/', (req, res) => {
     organizationTypes: ORG_TYPES,
     defaultCenter: DEFAULT_CENTER,
     uploads: { maxImageMB: UPLOAD.maxImageBytes / 1048576, maxDocMB: UPLOAD.maxDocBytes / 1048576 },
-    features: { email: env.gmail.enabled },
+    features: { email: env.brevo.enabled || env.gmail.enabled },
   });
 });
 

@@ -62,7 +62,7 @@ app.get('/api/health', (req, res) => {
     data: {
       status: 'ok',
       database: isDbReady() ? 'connected' : 'unavailable',
-      email: env.gmail.enabled ? 'enabled' : 'disabled',
+      email: env.brevo.enabled || env.gmail.enabled ? 'enabled' : 'disabled',
     },
   });
 });
@@ -81,6 +81,7 @@ app.use('/api/chat', require('./routes/chat'));
 app.use('/api/organizations', require('./routes/organizations'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/files', require('./routes/files'));
+app.use('/api/cron', require('./routes/cron'));
 app.use('/api', notFoundApi);
 
 // Static frontend

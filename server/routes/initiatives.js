@@ -326,6 +326,10 @@ router.patch('/:id', requireAuth, writeLimiter, asyncHandler(async (req, res) =>
   }
 
   await doc.save();
+  if (startChanged) {
+    // New start time: let the day-before reminder go out again for the new date
+    await Registration.updateMany({ initiative: doc._id, reminderSentAt: { $ne: null } }, { $set: { reminderSentAt: null } });
+  }
   await doc.populate([{ path: 'host', select: HOST_FIELDS }, { path: 'organization', select: ORG_FIELDS }]);
   await logActivity(req.user, 'initiative.updated', 'Initiative', doc._id, { scheduleChanged, locationChanged });
 
