@@ -48,10 +48,11 @@ if (loginForm) {
     loginForm.hidden = on;
     forgotForm.hidden = !on;
     titleEl.textContent = on ? 'Forgot password' : loginTitle;
-    subEl.textContent = on ? 'We will email you a new password for this account.' : loginSub;
+    subEl.textContent = on ? 'Enter your account email and we will send you a link to choose a new password.' : loginSub;
     notice.innerHTML = '';
   };
   $('#forgot-link').addEventListener('click', (e) => { e.preventDefault(); showForgot(true); });
+  if (params().get('forgot')) showForgot(true);
   $('#forgot-back').addEventListener('click', (e) => { e.preventDefault(); showForgot(false); });
   loginForm.addEventListener('submit', (e) => {
     e.preventDefault();
