@@ -14,21 +14,12 @@ const { env } = require('../config/env');
 
 const CODE_TTL_MS = 15 * 60 * 1000;
 const MAX_CODE_ATTEMPTS = 5;
+const RESET_TTL_MS = 30 * 60 * 1000;
+
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 
 function sixDigitCode() {
   return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-}
-
-/** Meets the password rule: at least 8 characters, with a letter and a number. */
-function randomPassword() {
-  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const all = letters + digits;
-  const chars = [];
-  for (let i = 0; i < 10; i++) chars.push(all[crypto.randomInt(all.length)]);
-  chars[0] = letters[crypto.randomInt(letters.length)];
-  chars[1] = digits[crypto.randomInt(digits.length)];
-  return chars.join('');
 }
 
 async function deliver(payload) {
@@ -137,7 +128,7 @@ router.post('/verify-email', authLimiter, emailLimiter, asyncHandler(async (req,
   created(res, sessionPayload(user));
 }));
 
-// POST /api/auth/forgot-password — email a new random password
+// POST /api/auth/forgot-password — email a single-use link to set a new password
 router.post('/forgot-password', authLimiter, emailLimiter, asyncHandler(async (req, res) => {
   const val = v(req.body);
   const email = val.email('email', { required: true });
@@ -145,30 +136,72 @@ router.post('/forgot-password', authLimiter, emailLimiter, asyncHandler(async (r
 
   if (!env.brevo.enabled) throw ApiError.unavailable('Email is not set up on this server yet.');
 
-  const sent = { message: 'If an account uses that email, we sent a new password. Check your inbox.' };
-  const user = await User.findOne({ email }).select('+passwordHash +tokenVersion');
+  // Same answer whether or not the account exists, so emails can't be probed
+  const sent = { message: 'If an account uses that email, we sent a link to reset your password. Check your inbox.' };
+  const user = await User.findOne({ email }).select('fullName accountStatus');
   if (!user || user.accountStatus !== 'active') return ok(res, sent);
 
-  const password = randomPassword();
+  const token = crypto.randomBytes(32).toString('base64url');
+  await User.updateOne({ _id: user._id }, {
+    $set: { 'passwordReset.tokenHash': hashToken(token), 'passwordReset.expiresAt': new Date(Date.now() + RESET_TTL_MS) },
+  });
+
   await deliver({
     to: email,
-    subject: 'Your new GoodNeighbor password',
+    subject: 'Reset your GoodNeighbor password',
     eyebrow: 'Password reset',
-    title: 'Your new',
+    title: 'Reset your',
     accent: 'password',
-    intro: 'We set a new password for your GoodNeighbor account. Use it to log in, then change it from your profile.',
-    codeLabel: 'Temporary password',
-    code: password,
-    cta: 'Log in',
-    link: '/login.html',
-    note: 'Your old password no longer works and you were signed out on other devices. If you did not ask for this, log in with the password above and change it right away.',
-    preheader: 'Here is your new GoodNeighbor password',
+    intro: `Hi ${user.fullName.split(' ')[0]}, we received a request to reset the password for your GoodNeighbor account. Click the button below to choose a new one.`,
+    cta: 'Change password',
+    link: `/reset-password.html?token=${token}`,
+    note: 'This link expires in 30 minutes and can only be used once. If you did not ask to reset your password, you can ignore this email and your password will stay the same.',
+    preheader: 'Use this link to choose a new password',
   });
+  await logActivity(user, 'user.password_reset_requested', 'User', user._id);
+  ok(res, sent);
+}));
+
+async function findByResetToken(token, select = '') {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
+  return User.findOne({
+    'passwordReset.tokenHash': hashToken(token),
+    'passwordReset.expiresAt': { $gt: new Date() },
+    accountStatus: 'active',
+  }).select(select);
+}
+
+// POST /api/auth/reset-password/check { token } — is the link still valid? (for the reset page)
+router.post('/reset-password/check', authLimiter, asyncHandler(async (req, res) => {
+  const user = await findByResetToken(req.body.token, 'email');
+  ok(res, { valid: Boolean(user), email: user ? user.email : null });
+}));
+
+// POST /api/auth/reset-password { token, password, confirmPassword } — set the new password and log in
+router.post('/reset-password', authLimiter, asyncHandler(async (req, res) => {
+  const val = v(req.body);
+  const password = val.password('password', { label: 'New password' });
+  if (req.body.confirmPassword !== req.body.password) val.fail('confirmPassword', 'Passwords do not match');
+  val.done();
+
+  const expired = 'This reset link has expired or was already used. Request a new one from the login page.';
+  const found = await findByResetToken(req.body.token, '_id');
+  if (!found) throw ApiError.badRequest(expired);
+
+  // Use up the token atomically so the link works only once
+  const user = await User.findOneAndUpdate(
+    { _id: found._id, 'passwordReset.tokenHash': hashToken(req.body.token) },
+    { $unset: { passwordReset: 1 } },
+    { new: true }
+  ).select('+passwordHash +tokenVersion');
+  if (!user) throw ApiError.badRequest(expired);
+
   await user.setPassword(password);
-  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  user.tokenVersion = (user.tokenVersion || 0) + 1; // signs out other devices
+  user.lastLoginAt = new Date();
   await user.save();
   await logActivity(user, 'user.password_reset', 'User', user._id);
-  ok(res, sent);
+  ok(res, sessionPayload(user));
 }));
 
 // POST /api/auth/login

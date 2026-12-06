@@ -31,6 +31,11 @@ const userSchema = new mongoose.Schema(
 
     emailNotifications: { type: Boolean, default: true },
     tokenVersion: { type: Number, default: 0, select: false },
+    // Password reset link: SHA-256 of the emailed token (never the token itself), single use
+    passwordReset: {
+      tokenHash: { type: String, select: false, index: { sparse: true } },
+      expiresAt: { type: Date, select: false },
+    },
     lastLoginAt: Date,
   },
   { timestamps: true }
@@ -74,6 +79,7 @@ userSchema.set('toJSON', {
   transform(doc, ret) {
     delete ret.passwordHash;
     delete ret.tokenVersion;
+    delete ret.passwordReset;
     delete ret.__v;
     delete ret.id;
     return ret;
