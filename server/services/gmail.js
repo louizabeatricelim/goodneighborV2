@@ -4,6 +4,7 @@
  * Docs: https://developers.google.com/gmail/api/reference/rest/v1/users.messages/send
  */
 const { env } = require('../config/env');
+const { renderEmail } = require('./emailTemplate');
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
@@ -77,27 +78,6 @@ function buildMime({ to, subject, text, html }) {
   return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-function renderEmail({ title, message, link }) {
-  const url = link ? `${env.appUrl}${link}` : env.appUrl;
-  const text = `${title}\n\n${message}\n\nOpen GoodNeighbor: ${url}\n\n— GoodNeighbor\nYou can turn off email notifications in your profile settings.`;
-  const html = `<!doctype html><html><body style="margin:0;background:#f8f8f8;font-family:Segoe UI,Arial,sans-serif;color:#252525">
-  <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 0"><tr><td align="center">
-  <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;border:1px solid #eee">
-    <tr><td style="background:#D62828;color:#fff;padding:18px 24px;font-size:18px;font-weight:700">GoodNeighbor</td></tr>
-    <tr><td style="padding:24px">
-      <h2 style="margin:0 0 12px;font-size:20px">${escapeHtml(title)}</h2>
-      <p style="margin:0 0 20px;line-height:1.6;white-space:pre-line">${escapeHtml(message)}</p>
-      <a href="${escapeHtml(url)}" style="display:inline-block;background:#D62828;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-weight:600">Open GoodNeighbor</a>
-    </td></tr>
-    <tr><td style="padding:16px 24px;color:#777;font-size:12px;border-top:1px solid #eee">You received this because you have an account on GoodNeighbor. You can turn off email notifications in your profile.</td></tr>
-  </table></td></tr></table></body></html>`;
-  return { text, html };
-}
-
 /**
  * Send an email. Returns 'sent' | 'skipped' | 'failed'. Never throws.
  * Logs failures without recipient address or message content.
@@ -106,7 +86,14 @@ async function sendEmail({ to, subject, title, message, link }) {
   if (!env.gmail.enabled) return 'skipped';
   try {
     const token = await getAccessToken();
-    const { text, html } = renderEmail({ title: title || subject, message, link });
+    const { text, html } = renderEmail({
+      eyebrow: 'Notification',
+      title: title || subject,
+      intro: message,
+      cta: 'View on GoodNeighbor',
+      link,
+      footer: 'You received this because you have an account on GoodNeighbor. You can turn off email notifications in your profile.',
+    });
     const raw = buildMime({ to, subject, text, html });
     const res = await fetchWithTimeout(SEND_URL, {
       method: 'POST',
