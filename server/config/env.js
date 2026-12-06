@@ -14,7 +14,9 @@ const port = Number(e.PORT) || 3000;
 const env = {
   port,
   isProd: e.NODE_ENV === 'production',
-  appUrl: (e.APP_URL || `http://localhost:${port}`).replace(/\/$/, ''),
+  // Public address used in email links. Render sets RENDER_EXTERNAL_URL automatically;
+  // APP_URL overrides it (e.g. a custom domain). localhost is only a local-development fallback.
+  appUrl: (e.APP_URL || e.RENDER_EXTERNAL_URL || `http://localhost:${port}`).trim().replace(/\/$/, ''),
   mongoUri: e.MONGODB_URI || '',
   jwtSecret: e.JWT_SECRET || '',
   jwtExpiresIn: e.JWT_EXPIRES_IN || '7d',
