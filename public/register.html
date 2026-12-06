@@ -27,6 +27,16 @@
         <p class="text-xs muted mb-0">By creating an account you agree that your information will be used only to coordinate volunteer activities, in line with the Data Privacy Act of 2012.</p>
         <button class="btn btn-primary btn-block btn-lg" type="submit">Create account</button>
       </form>
+      <form id="verify-form" class="stack" hidden novalidate>
+        <div class="field">
+          <label for="code">Verification code <span class="req">*</span></label>
+          <input class="input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+          <span class="hint">Enter the 6-digit code we emailed you. It expires in 15 minutes.</span>
+        </div>
+        <button class="btn btn-primary btn-block btn-lg" type="submit">Verify email</button>
+        <button class="btn btn-secondary btn-block" type="button" id="resend-code">Resend code</button>
+        <p class="text-center mb-0 text-sm"><a href="#" id="change-email">Use a different email</a></p>
+      </form>
       <p class="text-center mt-3 mb-0 text-sm">Already have an account? <a href="/login.html">Log in</a></p>
     </div></div>
   </main>
