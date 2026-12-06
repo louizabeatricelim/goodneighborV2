@@ -41,6 +41,7 @@ const limiter = (windowMinutes, limit, message) =>
 
 const apiLimiter = limiter(15, 1000, 'Too many requests. Please slow down and try again in a few minutes.');
 const authLimiter = limiter(15, 30, 'Too many login attempts. Please wait 15 minutes and try again.');
+const emailLimiter = limiter(15, 8, 'Too many email requests. Please wait 15 minutes and try again.');
 const writeLimiter = limiter(15, 300, 'You are doing that too often. Please wait a few minutes.');
 const uploadLimiter = limiter(15, 40, 'Too many uploads. Please wait a few minutes.');
 
@@ -83,4 +84,4 @@ function errorHandler(err, req, res, next) {
   fail(res, 500, 'Something went wrong on our side. Please try again.');
 }
 
-module.exports = { sanitizeInput, requireDb, apiLimiter, authLimiter, writeLimiter, uploadLimiter, notFoundApi, errorHandler };
+module.exports = { sanitizeInput, requireDb, apiLimiter, authLimiter, emailLimiter, writeLimiter, uploadLimiter, notFoundApi, errorHandler };

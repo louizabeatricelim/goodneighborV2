@@ -1,11 +1,46 @@
 'use strict';
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const router = require('express').Router();
 const User = require('../models/User');
+const PendingSignup = require('../models/PendingSignup');
 const { asyncHandler, ok, created, ApiError } = require('../utils/http');
 const { v } = require('../utils/validate');
 const { signToken, requireAuth } = require('../middleware/auth');
-const { authLimiter } = require('../middleware/common');
+const { authLimiter, emailLimiter } = require('../middleware/common');
 const { logActivity } = require('../services/activity');
+const { sendAuthEmail } = require('../services/brevo');
+const { env } = require('../config/env');
+
+const CODE_TTL_MS = 15 * 60 * 1000;
+const MAX_CODE_ATTEMPTS = 5;
+
+function sixDigitCode() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+}
+
+/** Meets the password rule: at least 8 characters, with a letter and a number. */
+function randomPassword() {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const all = letters + digits;
+  const chars = [];
+  for (let i = 0; i < 10; i++) chars.push(all[crypto.randomInt(all.length)]);
+  chars[0] = letters[crypto.randomInt(letters.length)];
+  chars[1] = digits[crypto.randomInt(digits.length)];
+  return chars.join('');
+}
+
+async function deliver(payload) {
+  try {
+    await sendAuthEmail(payload);
+  } catch (err) {
+    if (err.code === 'BREVO_DISABLED') {
+      throw ApiError.unavailable('Email is not set up on this server yet.');
+    }
+    throw ApiError.unavailable('We could not send the email. Please try again in a moment.');
+  }
+}
 
 function sessionPayload(user) {
   return {
@@ -15,8 +50,8 @@ function sessionPayload(user) {
   };
 }
 
-// POST /api/auth/register
-router.post('/register', authLimiter, asyncHandler(async (req, res) => {
+// POST /api/auth/register — hold the signup and email a code. The account is created in /verify-email.
+router.post('/register', authLimiter, emailLimiter, asyncHandler(async (req, res) => {
   const val = v(req.body);
   const fullName = val.string('fullName', { required: true, min: 2, max: 100, label: 'Full name' });
   const email = val.email('email', { required: true });
@@ -28,16 +63,98 @@ router.post('/register', authLimiter, asyncHandler(async (req, res) => {
     throw ApiError.conflict('An account with this email already exists. Try logging in instead.', { email: 'Email already registered' });
   }
 
-  const user = new User({ fullName, email });
-  await user.setPassword(password);
+  const code = sixDigitCode();
+  const [passwordHash, codeHash] = await Promise.all([
+    bcrypt.hash(password, 12),
+    bcrypt.hash(code, 8),
+  ]);
+  const expiresAt = new Date(Date.now() + CODE_TTL_MS);
+  await PendingSignup.findOneAndUpdate(
+    { email },
+    { fullName, passwordHash, codeHash, attempts: 0, expiresAt },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+
+  try {
+    await deliver({
+      to: email,
+      subject: 'Your GoodNeighbor verification code',
+      title: 'Verify your email',
+      message: `Enter this code to finish creating your account:\n\n${code}\n\nThe code expires in 15 minutes. If you did not sign up, you can ignore this email.`,
+      link: '/register.html',
+    });
+  } catch (err) {
+    await PendingSignup.deleteOne({ email });
+    throw err;
+  }
+
+  ok(res, { email, verificationRequired: true });
+}));
+
+// POST /api/auth/verify-email — create the account once the emailed code matches
+router.post('/verify-email', authLimiter, emailLimiter, asyncHandler(async (req, res) => {
+  const val = v(req.body);
+  const email = val.email('email', { required: true });
+  const code = val.string('code', { required: true, min: 6, max: 6, label: 'Verification code', pattern: /^\d{6}$/, patternMsg: 'Enter the 6-digit code from your email' });
+  val.done();
+
+  const pending = await PendingSignup.findOne({ email });
+  if (!pending || pending.expiresAt < new Date()) {
+    if (pending) await pending.deleteOne();
+    throw ApiError.badRequest('That code has expired. Request a new one.', { code: 'Request a new code' });
+  }
+  if (pending.attempts >= MAX_CODE_ATTEMPTS) {
+    throw ApiError.badRequest('Too many incorrect codes. Request a new one.', { code: 'Request a new code' });
+  }
+  const matches = await bcrypt.compare(code, pending.codeHash);
+  if (!matches) {
+    pending.attempts += 1;
+    await pending.save();
+    throw ApiError.badRequest('That code is incorrect.', { code: 'That code is incorrect' });
+  }
+
+  if (await User.exists({ email })) {
+    await pending.deleteOne();
+    throw ApiError.conflict('An account with this email already exists. Try logging in instead.', { email: 'Email already registered' });
+  }
+
+  const user = new User({ fullName: pending.fullName, email, passwordHash: pending.passwordHash });
   try {
     await user.save();
   } catch (err) {
     if (err.code === 11000) throw ApiError.conflict('An account with this email already exists.', { email: 'Email already registered' });
     throw err;
   }
+  await pending.deleteOne();
   await logActivity(user, 'user.registered', 'User', user._id);
   created(res, sessionPayload(user));
+}));
+
+// POST /api/auth/forgot-password — email a new random password
+router.post('/forgot-password', authLimiter, emailLimiter, asyncHandler(async (req, res) => {
+  const val = v(req.body);
+  const email = val.email('email', { required: true });
+  val.done();
+
+  if (!env.brevo.enabled) throw ApiError.unavailable('Email is not set up on this server yet.');
+
+  const sent = { message: 'If an account uses that email, we sent a new password. Check your inbox.' };
+  const user = await User.findOne({ email }).select('+passwordHash +tokenVersion');
+  if (!user || user.accountStatus !== 'active') return ok(res, sent);
+
+  const password = randomPassword();
+  await deliver({
+    to: email,
+    subject: 'Your new GoodNeighbor password',
+    title: 'Your new password',
+    message: `We set a new password for your GoodNeighbor account.\n\n${password}\n\nLog in with this password. You can change it from your profile after you sign in.`,
+    link: '/login.html',
+  });
+  await user.setPassword(password);
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  await user.save();
+  await logActivity(user, 'user.password_reset', 'User', user._id);
+  ok(res, sent);
 }));
 
 // POST /api/auth/login

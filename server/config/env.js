@@ -29,6 +29,14 @@ const env = {
     senderName: e.GMAIL_SENDER_NAME || 'GoodNeighbor',
     enabled: Boolean(e.GMAIL_CLIENT_ID && e.GMAIL_CLIENT_SECRET && e.GMAIL_REFRESH_TOKEN && e.GMAIL_SENDER),
   },
+
+  // Signup verification and forgot-password emails (Brevo transactional API).
+  brevo: {
+    apiKey: e.BREVO_API_KEY || '',
+    sender: e.BREVO_SENDER_EMAIL || '',
+    senderName: e.BREVO_SENDER_NAME || 'GoodNeighbor',
+    enabled: Boolean(e.BREVO_API_KEY && e.BREVO_SENDER_EMAIL),
+  },
 };
 
 /** Stop with a clear message if a required setting is missing. */

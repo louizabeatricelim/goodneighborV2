@@ -8,6 +8,8 @@ const MedicalVerification = require('../models/MedicalVerification');
 const Organization = require('../models/Organization');
 const ActivityLog = require('../models/ActivityLog');
 const Notification = require('../models/Notification');
+const PendingSignup = require('../models/PendingSignup');
+const { ChatMessage, ChatRead } = require('../models/ChatMessage');
 const { asyncHandler, ok, ApiError } = require('../utils/http');
 const { v, assertObjectId, escapeRegex, pagination, pageMeta } = require('../utils/validate');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
@@ -16,7 +18,7 @@ const { findFile, streamFile } = require('../utils/gridfs');
 const { initiativeCard } = require('../utils/serialize');
 const { notify } = require('../services/notify');
 const { logActivity } = require('../services/activity');
-const { CATEGORIES } = require('../config/constants');
+const { CATEGORIES, SLOT_HOLDING_STATUS } = require('../config/constants');
 
 // Every admin route requires an authenticated administrator (role read from DB)
 router.use(requireAuth, requireAdmin);
@@ -118,6 +120,37 @@ router.patch('/users/:id/status', writeLimiter, asyncHandler(async (req, res) =>
   await user.save();
   await logActivity(req.user, status === 'suspended' ? 'admin.user_suspended' : 'admin.user_reactivated', 'User', user._id);
   ok(res, user);
+}));
+
+// Delete the login itself so the email can be used to sign up again.
+// Suspend is the other choice: it keeps the account and only blocks login.
+router.delete('/users/:id', writeLimiter, asyncHandler(async (req, res) => {
+  const id = assertObjectId(req.params.id, 'user ID');
+  if (id === String(req.user._id)) throw ApiError.badRequest('You cannot delete your own account');
+  const user = await User.findById(id);
+  if (!user) throw ApiError.notFound('User not found');
+  if (user.role === 'admin') throw ApiError.badRequest('Administrator accounts cannot be deleted here');
+
+  const holding = await Registration.find({ user: user._id, status: { $in: SLOT_HOLDING_STATUS } }).select('initiative');
+  for (const reg of holding) {
+    await Initiative.updateOne({ _id: reg.initiative, slotsTaken: { $gt: 0 } }, { $inc: { slotsTaken: -1 } });
+  }
+
+  await Promise.all([
+    Registration.deleteMany({ user: user._id }),
+    Payment.deleteMany({ user: user._id }),
+    Notification.deleteMany({ user: user._id }),
+    MedicalVerification.deleteMany({ user: user._id }),
+    ChatMessage.deleteMany({ author: user._id }),
+    ChatRead.deleteMany({ user: user._id }),
+    PendingSignup.deleteMany({ email: user.email }),
+    Organization.updateMany({ 'members.user': user._id }, { $pull: { members: { user: user._id } } }),
+  ]);
+
+  const email = user.email;
+  await user.deleteOne();
+  await logActivity(req.user, 'admin.user_deleted', 'User', id, { email });
+  ok(res, { deleted: true, email });
 }));
 
 /* ─── Medical professional verification ─── */

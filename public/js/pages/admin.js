@@ -153,21 +153,69 @@ function users() {
         <td data-label="Role"><span class="badge ${u.role === 'admin' ? 'badge-dark' : 'badge-outline'}">${esc(u.role)}</span></td>
         <td data-label="Status"><span class="badge ${u.accountStatus === 'active' ? 'badge-green' : 'badge-red'}">${esc(u.accountStatus)}</span></td>
         <td class="actions-cell"><div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-sm btn-secondary" data-user="${u._id}">Details</button>
-          ${u.role === 'user' ? `<button class="btn btn-sm ${u.accountStatus === 'active' ? 'btn-danger' : 'btn-success'}" data-toggle="${u._id}" data-status="${u.accountStatus}">${u.accountStatus === 'active' ? 'Suspend' : 'Reactivate'}</button>` : ''}</div></td></tr>`).join('')}
+          ${u.role !== 'user' ? '' : u.accountStatus === 'active'
+            ? `<button class="btn btn-sm btn-danger" data-account="${u._id}">Suspend / Delete</button>`
+            : `<button class="btn btn-sm btn-success" data-toggle="${u._id}" data-status="suspended">Reactivate</button><button class="btn btn-sm btn-danger" data-account="${u._id}" data-mode="delete">Delete</button>`}</div></td></tr>`).join('')}
     </tbody></table></div>`,
   });
   sec.onBind((items, run) => {
+    const suspendUser = async (u) => {
+      const reason = await confirmDialog({
+        title: `Suspend ${u.fullName}?`,
+        message: 'They will be logged out and unable to use the platform. The account and its records stay, so this email cannot sign up again until you reactivate it.',
+        confirmText: 'Suspend',
+        danger: true,
+        input: { label: 'Reason (kept in the record)', required: true, min: 5, multiline: true },
+      });
+      if (!reason) return;
+      await api(`/admin/users/${u._id}/status`, { method: 'PATCH', body: { status: 'suspended', reason } });
+      toast('Account suspended.', 'success');
+      run();
+    };
+    const deleteUser = async (u) => {
+      const ok = await confirmDialog({
+        title: `Delete ${u.fullName}?`,
+        message: 'This removes the account so the email can be used to sign up and verify again. It is not the same as suspend, which only blocks login.',
+        confirmText: 'Delete account',
+        danger: true,
+      });
+      if (!ok) return;
+      await api(`/admin/users/${u._id}`, { method: 'DELETE' });
+      toast('Account deleted. That email can sign up again.', 'success');
+      run();
+    };
+    const chooseAction = (u) => new Promise((resolve) => {
+      let done = false;
+      const m = openModal({
+        title: `Suspend or delete ${u.fullName}?`,
+        body: '<p class="mb-2"><strong>Suspend</strong> keeps the account and blocks login. The email stays taken.</p><p class="mb-0"><strong>Delete</strong> removes the account so this email can create a new one and verify it.</p>',
+        footer: '<button class="btn btn-secondary" data-close>Cancel</button><button class="btn btn-danger" data-choice="suspend">Suspend</button><button class="btn btn-danger-solid" data-choice="delete">Delete account</button>',
+      });
+      m.el.querySelectorAll('[data-choice]').forEach((btn) => {
+        btn.onclick = () => { done = true; const choice = btn.dataset.choice; m.close(); resolve(choice); };
+      });
+      m.el.addEventListener('closed', () => { if (!done) resolve(false); });
+    });
     panel.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
       const u = items.find((x) => x._id === b.dataset.toggle);
-      const suspend = b.dataset.status === 'active';
       const reason = await confirmDialog({
-        title: suspend ? `Suspend ${u.fullName}?` : `Reactivate ${u.fullName}?`,
-        message: suspend ? 'They will be logged out and unable to use the platform. Their records are preserved.' : 'They will be able to log in again.',
-        confirmText: suspend ? 'Suspend' : 'Reactivate', danger: suspend,
-        input: suspend ? { label: 'Reason (kept in the record)', required: true, min: 5, multiline: true } : undefined,
+        title: `Reactivate ${u.fullName}?`,
+        message: 'They will be able to log in again.',
+        confirmText: 'Reactivate',
       });
-      if (reason === false || (suspend && !reason)) return;
-      try { await api(`/admin/users/${u._id}/status`, { method: 'PATCH', body: { status: suspend ? 'suspended' : 'active', reason: suspend ? reason : undefined } }); toast('Account updated.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+      if (!reason) return;
+      try { await api(`/admin/users/${u._id}/status`, { method: 'PATCH', body: { status: 'active' } }); toast('Account updated.', 'success'); run(); } catch (err) { toast(err.message, 'error'); }
+    }));
+    panel.querySelectorAll('[data-account]').forEach((b) => b.addEventListener('click', async () => {
+      const u = items.find((x) => x._id === b.dataset.account);
+      try {
+        if (b.dataset.mode === 'delete') await deleteUser(u);
+        else {
+          const choice = await chooseAction(u);
+          if (choice === 'suspend') await suspendUser(u);
+          else if (choice === 'delete') await deleteUser(u);
+        }
+      } catch (err) { toast(err.message, 'error'); }
     }));
     panel.querySelectorAll('[data-user]').forEach((b) => b.addEventListener('click', () => userDetail(b.dataset.user, run)));
   });
