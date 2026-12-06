@@ -38,6 +38,9 @@ const registrationSchema = new mongoose.Schema(
       markedBy: { type: ObjectId, ref: 'User' },
     },
 
+    // Day-before reminder sent (cleared when the initiative's start time changes)
+    reminderSentAt: { type: Date, default: null },
+
     history: [historySchema],
   },
   { timestamps: true }

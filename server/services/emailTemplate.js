@@ -39,6 +39,7 @@ function para(s) {
  * @param {string} [o.intro]     Paragraph under the heading
  * @param {string} [o.code]      Highlighted value (verification code, temporary password)
  * @param {string} [o.codeLabel] Label above the highlighted value
+ * @param {Array<{label:string,value:string}>} [o.details] Key facts shown as rows (When, Where, ...)
  * @param {string} [o.note]      Small text under the highlight / button
  * @param {string} [o.cta]       Button label
  * @param {string} [o.link]      App path the button opens, e.g. "/login.html"
@@ -50,12 +51,14 @@ function renderEmail(o) {
   const url = o.link ? `${env.appUrl}${o.link}` : env.appUrl;
   const cta = o.cta || 'Open GoodNeighbor';
   const heading = `${o.title}${o.accent ? ` ${o.accent}` : ''}`;
+  const details = (o.details || []).filter((d) => d && d.value);
   const footer = o.footer || 'You received this email because of activity on your GoodNeighbor account.';
 
   const text = [
     heading,
     o.intro,
     o.code ? `${o.codeLabel ? `${o.codeLabel}: ` : ''}${o.code}` : null,
+    details.length ? details.map((d) => `${d.label}: ${d.value}`).join('\n') : null,
     o.note,
     `${cta}: ${url}`,
     '— GoodNeighbor',
@@ -79,6 +82,15 @@ function renderEmail(o) {
           ${o.codeLabel ? `<div style="font-family:${FONT};font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:${C.primary700};margin:0 0 8px">${esc(o.codeLabel)}</div>` : ''}
           <div style="font-family:${MONO};font-size:30px;line-height:1.2;font-weight:700;letter-spacing:0.2em;color:${C.ink}">${esc(o.code)}</div>
         </td></tr></table>`
+    : '';
+
+  const detailsBlock = details.length
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border:1px solid ${C.border};border-radius:16px;border-collapse:separate">
+        ${details.map((d, i) => `<tr>
+          <td valign="top" width="96" style="width:96px;padding:12px 0 12px 18px;${i ? `border-top:1px solid ${C.border};` : ''}font-family:${FONT};font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;color:${C.primary700}">${esc(d.label)}</td>
+          <td valign="top" style="padding:11px 18px 11px 8px;${i ? `border-top:1px solid ${C.border};` : ''}font-family:${FONT};font-size:14px;line-height:1.5;font-weight:600;color:${C.ink}">${para(d.value)}</td>
+        </tr>`).join('')}
+      </table>`
     : '';
 
   const html = `<!doctype html>
@@ -106,6 +118,7 @@ function renderEmail(o) {
       <h1 style="margin:0 0 12px;font-family:${FONT};font-size:26px;line-height:1.25;font-weight:700;letter-spacing:-0.02em;color:${C.ink}">${esc(o.title)}${accent}</h1>
       ${o.intro ? `<p style="margin:0 0 24px;font-family:${FONT};font-size:15px;line-height:1.6;color:${C.text2}">${para(o.intro)}</p>` : ''}
       ${codeBlock}
+      ${detailsBlock}
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 4px"><tr>
         <td style="background:${C.primary};border-radius:999px">
           <a href="${esc(url)}" style="display:inline-block;padding:12px 26px;font-family:${FONT};font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:999px">${esc(cta)} &rarr;</a>

@@ -82,11 +82,11 @@ function buildMime({ to, subject, text, html }) {
  * Send an email. Returns 'sent' | 'skipped' | 'failed'. Never throws.
  * Logs failures without recipient address or message content.
  */
-async function sendEmail({ to, subject, title, message, link }) {
+async function sendEmail({ to, subject, title, message, link, content }) {
   if (!env.gmail.enabled) return 'skipped';
   try {
     const token = await getAccessToken();
-    const { text, html } = renderEmail({
+    const { text, html } = renderEmail(content || {
       eyebrow: 'Notification',
       title: title || subject,
       intro: message,

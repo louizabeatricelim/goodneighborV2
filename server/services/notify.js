@@ -6,17 +6,17 @@
  */
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { sendEmail } = require('./gmail');
-const { env } = require('../config/env');
+const { sendNotificationEmail, emailEnabled } = require('./mailer');
 
 /**
  * @param {Array|string|ObjectId} recipients  user ids
- * @param {{type:string,title:string,message:string,resource?:{kind,id},link?:string,email?:boolean}} n
+ * @param {{type:string,title:string,message:string,resource?:{kind,id},link?:string,email?:boolean,emailLayout?:object}} n
+ *   emailLayout: extra renderEmail fields for the email only (eyebrow, accent, details, cta, note)
  */
 async function notify(recipients, n) {
   const ids = [...new Set((Array.isArray(recipients) ? recipients : [recipients]).filter(Boolean).map(String))];
   if (!ids.length) return [];
-  const wantsEmail = n.email !== false && env.gmail.enabled;
+  const wantsEmail = n.email !== false && emailEnabled();
 
   let docs = [];
   try {
@@ -51,7 +51,7 @@ async function deliverEmails(docs, n) {
     const u = byId.get(String(doc.user));
     let status = 'skipped';
     if (u && u.emailNotifications !== false && u.accountStatus === 'active') {
-      status = await sendEmail({ to: u.email, subject: `GoodNeighbor: ${n.title}`, title: n.title, message: n.message, link: n.link });
+      status = await sendNotificationEmail({ to: u.email, subject: `GoodNeighbor: ${n.title}`, title: n.title, message: n.message, link: n.link, ...(n.emailLayout || {}) });
     }
     await Notification.updateOne({ _id: doc._id }, { $set: { 'email.status': status, 'email.attemptedAt': new Date() } }).catch(() => {});
   }

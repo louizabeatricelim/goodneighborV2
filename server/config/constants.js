@@ -71,7 +71,7 @@ const ORG_TYPES = {
 
 const NOTIFICATION_TYPES = [
   'registration_submitted', 'new_registration', 'registration_approved', 'registration_declined', 'registration_cancelled',
-  'attendance', 'announcement', 'initiative_updated', 'initiative_cancelled',
+  'attendance', 'announcement', 'initiative_updated', 'initiative_cancelled', 'initiative_reminder',
   'payment_submitted', 'payment_confirmed', 'payment_rejected',
   'verification_approved', 'verification_rejected',
   'organization', 'system',

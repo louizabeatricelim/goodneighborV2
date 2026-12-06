@@ -31,6 +31,9 @@ const env = {
   },
 
   // Signup verification and forgot-password emails (Brevo transactional API).
+  // Secret for /api/cron/* (outside scheduler that sends day-before reminders)
+  cronSecret: e.CRON_SECRET || '',
+
   brevo: {
     apiKey: e.BREVO_API_KEY || '',
     sender: e.BREVO_SENDER_EMAIL || '',

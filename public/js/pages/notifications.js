@@ -8,7 +8,7 @@ const state = { tab: 'all', page: 1 };
 const TYPE_ICON = {
   registration_submitted: 'clipboard', registration_approved: 'checkCircle', registration_declined: 'x', registration_cancelled: 'x',
   new_registration: 'users', payment_submitted: 'wallet', payment_confirmed: 'wallet', payment_rejected: 'wallet',
-  initiative_cancelled: 'alert', initiative_updated: 'calendar', announcement: 'megaphone', attendance: 'heart',
+  initiative_cancelled: 'alert', initiative_updated: 'calendar', initiative_reminder: 'bell', announcement: 'megaphone', attendance: 'heart',
   verification_approved: 'shieldCheck', verification_rejected: 'shield', organization: 'building', platform: 'info',
 };
 
