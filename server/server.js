@@ -12,6 +12,8 @@ async function start() {
   // Start HTTP first so the static site and /api/health respond even while the DB reconnects.
   const server = app.listen(env.port, () => {
     console.log(`[server] GoodNeighbor running at http://localhost:${env.port}`);
+    console.log(`[server] Email links use ${env.appUrl}`);
+    if (env.isProd && env.appUrl.includes('localhost')) console.warn('[server] APP_URL is not set: email links will point to localhost. Set APP_URL to the site address.');
     console.log(`[server] Email: ${env.brevo.enabled ? 'Brevo' : env.gmail.enabled ? 'Gmail' : 'disabled (set BREVO_API_KEY + BREVO_SENDER_EMAIL)'}`);
   });
 
