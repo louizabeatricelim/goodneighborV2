@@ -1,6 +1,14 @@
 // Shared page chrome: header, footer, auth guards, offline banner, notification badge
 import { api, session } from './api.js';
-import { esc, icon, LOGO, avatar, $, toast } from './ui.js';
+import { esc, icon, LOGO, avatar, $, toast, relTime, fmtDateTime } from './ui.js';
+
+/** Icon shown next to each notification type (shared with the notifications page). */
+export const NOTIF_ICON = {
+  registration_submitted: 'clipboard', registration_approved: 'checkCircle', registration_declined: 'x', registration_cancelled: 'x',
+  new_registration: 'users', payment_submitted: 'wallet', payment_confirmed: 'wallet', payment_rejected: 'wallet',
+  initiative_cancelled: 'alert', initiative_updated: 'calendar', initiative_reminder: 'bell', announcement: 'megaphone', attendance: 'heart',
+  verification_approved: 'shieldCheck', verification_rejected: 'shield', organization: 'building', platform: 'info',
+};
 
 function navLinks() {
   const u = session.user;
@@ -20,7 +28,14 @@ function renderHeader() {
   const here = location.pathname === '/' ? '/index.html' : location.pathname;
   const nav = navLinks().map(([href, label]) => `<a href="${href}" class="${here === href ? 'active' : ''}" ${here === href ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('');
   const right = u
-    ? `<a href="/notifications.html" class="icon-btn" aria-label="Notifications" id="bell">${icon('bell')}<span class="dot-count" id="bell-count" hidden></span></a>
+    ? `<div class="dropdown">
+         <button class="icon-btn" id="bell" aria-haspopup="true" aria-expanded="false" aria-label="Notifications">${icon('bell')}<span class="dot-count" id="bell-count" hidden></span></button>
+         <div class="dropdown-menu notif-menu" id="notif-menu" hidden>
+           <div class="notif-head"><strong>Notifications</strong><button class="link-btn text-sm" id="notif-read-all" hidden>Mark all as read</button></div>
+           <div class="notif-list" id="notif-list"></div>
+           <a class="notif-foot" href="/notifications.html">View all notifications</a>
+         </div>
+       </div>
        <div class="dropdown">
          <button class="icon-btn" id="user-menu-btn" aria-haspopup="true" aria-expanded="false" aria-label="Account menu" style="width:auto;padding:0 4px">${avatar(u, 'avatar-sm')}</button>
          <div class="dropdown-menu" id="user-menu" hidden role="menu">
@@ -50,18 +65,70 @@ function renderHeader() {
   };
   const btn = $('#user-menu-btn');
   if (btn) {
-    const menu = $('#user-menu');
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      menu.hidden = !menu.hidden;
-      btn.setAttribute('aria-expanded', String(!menu.hidden));
+    setupDropdown(btn, $('#user-menu'));
+    setupDropdown($('#bell'), $('#notif-menu'), loadNotifMenu);
+    $('#notif-read-all').onclick = async () => {
+      try { await api('/notifications/read-all', { method: 'POST' }); } catch (err) { toast(err.message, 'error'); }
+      loadNotifMenu();
     };
-    document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
     $('#logout-btn').onclick = () => {
       session.clear();
       location.href = '/login.html?reason=logout';
     };
   }
+}
+
+// Header dropdowns: only one open at a time; close on outside click or Escape.
+const dropdowns = [];
+function closeDropdowns(except) {
+  dropdowns.forEach(({ btn, menu }) => { if (menu !== except && !menu.hidden) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+}
+function setupDropdown(btn, menu, onOpen) {
+  dropdowns.push({ btn, menu });
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    closeDropdowns(menu);
+    menu.hidden = !menu.hidden;
+    btn.setAttribute('aria-expanded', String(!menu.hidden));
+    if (!menu.hidden && onOpen) onOpen();
+  };
+  if (dropdowns.length === 1) {
+    document.addEventListener('click', (e) => { if (!dropdowns.some(({ menu: m }) => m.contains(e.target))) closeDropdowns(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDropdowns(); });
+  }
+}
+
+async function loadNotifMenu() {
+  const list = $('#notif-list');
+  if (!list) return;
+  if (!list.children.length) list.innerHTML = '<p class="notif-empty">Loading…</p>';
+  let res;
+  try {
+    res = await api('/notifications', { query: { limit: 8 }, redirectOn401: false });
+  } catch {
+    list.innerHTML = '<p class="notif-empty">Couldn\'t load notifications. Try again.</p>';
+    return;
+  }
+  const { data, meta } = res;
+  updateBell(meta.unread);
+  $('#notif-read-all').hidden = !meta.unread;
+  if (!data.length) {
+    list.innerHTML = `<p class="notif-empty">${icon('bell')}<span>No notifications yet</span></p>`;
+    return;
+  }
+  list.innerHTML = data.map((n) => `<a class="notif-item ${n.read ? '' : 'unread'}" href="${esc(n.link || '/notifications.html')}" data-id="${n._id}" data-read="${n.read ? 1 : 0}">
+      <span class="icon-circle">${icon(NOTIF_ICON[n.type] || 'bell')}</span>
+      <span class="grow">
+        <strong>${esc(n.title)}</strong>
+        <span class="notif-msg">${esc(n.message)}</span>
+        <span class="text-xs muted" title="${esc(fmtDateTime(n.createdAt))}">${esc(relTime(n.createdAt))}</span>
+      </span>
+      ${n.read ? '' : '<span class="dot" aria-label="Unread"></span>'}
+    </a>`).join('');
+  list.querySelectorAll('.notif-item').forEach((a) => a.addEventListener('click', () => {
+    // Mark as read before leaving the page (keepalive survives the navigation)
+    if (a.dataset.read === '0') api(`/notifications/${a.dataset.id}/read`, { method: 'POST', keepalive: true }).catch(() => {});
+  }));
 }
 
 function renderFooter() {

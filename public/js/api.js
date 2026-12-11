@@ -45,7 +45,7 @@ function redirectToLogin(reason) {
  * @returns {Promise<{data:any, meta:any}>}
  */
 export async function api(path, opts = {}) {
-  const { method = 'GET', body, form, query, idempotencyKey, redirectOn401 = true } = opts;
+  const { method = 'GET', body, form, query, idempotencyKey, redirectOn401 = true, keepalive } = opts;
   let url = `/api${path}`;
   if (query) {
     const qs = new URLSearchParams();
@@ -62,7 +62,7 @@ export async function api(path, opts = {}) {
 
   let res;
   try {
-    res = await fetch(url, { method, headers, body: payload });
+    res = await fetch(url, { method, headers, body: payload, keepalive });
   } catch {
     throw new ApiError(0, navigator.onLine === false
       ? 'You appear to be offline. Your changes were not sent — please reconnect and try again.'

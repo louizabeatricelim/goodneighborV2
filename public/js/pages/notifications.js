@@ -1,16 +1,10 @@
 import { api } from '../api.js';
-import { initPage, updateBell } from '../layout.js';
+import { initPage, updateBell, NOTIF_ICON } from '../layout.js';
 import { $, esc, icon, withState, emptyHtml, relTime, fmtDateTime, renderPagination, setupTabs, toast, setBusy } from '../ui.js';
 
 await initPage({ auth: 'required' });
 const state = { tab: 'all', page: 1 };
 
-const TYPE_ICON = {
-  registration_submitted: 'clipboard', registration_approved: 'checkCircle', registration_declined: 'x', registration_cancelled: 'x',
-  new_registration: 'users', payment_submitted: 'wallet', payment_confirmed: 'wallet', payment_rejected: 'wallet',
-  initiative_cancelled: 'alert', initiative_updated: 'calendar', initiative_reminder: 'bell', announcement: 'megaphone', attendance: 'heart',
-  verification_approved: 'shieldCheck', verification_rejected: 'shield', organization: 'building', platform: 'info',
-};
 
 async function load() {
   const list = $('#list');
@@ -25,7 +19,7 @@ async function load() {
     return;
   }
   list.innerHTML = `<ul class="list">${data.map((n) => `<li class="list-item ${n.read ? '' : 'unread'}" style="align-items:flex-start">
-    <div class="icon-circle" style="width:38px;height:38px;border-radius:10px">${icon(TYPE_ICON[n.type] || 'bell')}</div>
+    <div class="icon-circle" style="width:38px;height:38px;border-radius:10px">${icon(NOTIF_ICON[n.type] || 'bell')}</div>
     <div class="grow"><div class="row-between"><strong>${esc(n.title)}</strong><span class="text-xs muted" title="${esc(fmtDateTime(n.createdAt))}">${esc(relTime(n.createdAt))}</span></div>
       <p class="pre-line text-sm mb-1 mt-1">${esc(n.message)}</p>
       <div class="row" style="gap:12px">${n.link ? `<a class="text-sm" href="${esc(n.link)}" data-open="${n._id}">Open</a>` : ''}${n.read ? '' : `<button class="link-btn text-sm" data-read="${n._id}">Mark as read</button>`}</div>
